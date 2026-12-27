@@ -412,8 +412,16 @@ gate are unchanged.
   disconnects (`Be()` analogue); the GUI closes its window on the next repaint.
 * **Config path fallback** — `$HOME/.config/ambilight-rs/config.toml` is used
   when `XDG_CONFIG_HOME` is unset (systemd --user services).
-* **Portal persistence** — `PersistMode::ExplicitlyRevoked`: confirm the
-  screen-selection dialog once; later starts are approved automatically.
+* **Portal persistence (verified)** — `PersistMode::ExplicitlyRevoked` plus
+  `restore_token` save/reuse. The app now reads the `restore_token` returned
+  by `Start()` and re-passes it on the next `SelectSources()`
+  (`$XDG_STATE_HOME/ambilight-rs/restore-token`, mode 0600). **Empirically
+  verified on KDE 6.8.4 / portal 1.22.2:** after the first confirmation with
+  the "remember" box ticked, every service restart restores the session
+  **silently** — no dialog, first frame in ~0.3 s
+  (`portal: restore_token saved (persistence granted)`). See
+  `docs/screen-capture/restore-token.md`. Full analysis in
+  `docs/screen-capture/permissions.md`.
 
 ---
 
@@ -545,11 +553,12 @@ Windows-only behavior or an unreadable native addon:
 ## Known limitations
 
 * The **portal selection dialog** must be confirmed by the user on the first
-  run (standard XDG behavior). Since v0.2.0 the request uses
-  `PersistMode::ExplicitlyRevoked`, so the confirmed choice is remembered and
-  later starts (service, crash recovery, GUI) are approved automatically —
-  revoke it in the system's screen-sharing settings if you ever need to change
-  the selection.
+  run (standard XDG behavior) — tick the **"remember"** checkbox so the backend
+  emits `restore_data`. Since the `restore_token` save/reuse (v0.2.1), later
+  starts (service, crash recovery, GUI) are restored **silently** — verified on
+  KDE 6.8.4 / portal 1.22.2 (~0.3 s, no dialog). Revoke it in the system's
+  screen-sharing settings if you ever need to change the selection; if the
+  selected monitors change, the dialog reappears (normal XDG behavior).
 * **hidraw/serial permissions** require the udev rule and `input`/`uucp` group
   membership above (or root). Until then the USB light opens through the
   transport's default fallback buffer and registers as `id=040404`

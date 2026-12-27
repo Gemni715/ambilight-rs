@@ -57,7 +57,12 @@ jobs:
         # would otherwise try to install them and also trip on the bare
         # 'cargo' makedep (Arch ships cargo inside the 'rust' package).
         run: |
-          printf 'RUSTFLAGS="-C opt-level=3 -C target-cpu=x86-64-v2"\n' \
+          # DEBUG_RUSTFLAGS="" clears pacman's rust.conf default (-C
+          # debuginfo=2) so the final fat-LTO link cannot be OOM-killed even
+          # if the global `debug` option is on (observed on the CI runner —
+          # this is what killed the v0.2.0 release build).  The PKGBUILD also
+          # pins options=('!debug'); this is belt-and-suspenders.
+          printf 'RUSTFLAGS="-C opt-level=3 -C target-cpu=x86-64-v2"\nDEBUG_RUSTFLAGS=""\n' \
               > /etc/makepkg.conf.d/zz-portable.conf
           useradd -m builder
           chown -R builder:builder "$GITHUB_WORKSPACE"

@@ -15,7 +15,7 @@
 # package provides cargo/rustc in /usr/bin; on stock Arch install `cargo`.
 
 pkgname=ambilight-rs
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Native Rust port of the DX Light (Robobloq quiklight) Ambilight/Sync feature for Arch Linux / CachyOS (Wayland)"
 arch=('x86_64')
@@ -38,6 +38,17 @@ optdepends=(
 )
 
 makedepends=('cargo')
+
+# Pin makepkg's `debug` option off for this package.  When enabled, makepkg
+# appends DEBUG_RUSTFLAGS (pacman's rust.conf sets it to -C debuginfo=2, plus
+# a path remap) to RUSTFLAGS; on the CI runner that extra debug info made the
+# final fat-LTO link exceed the available memory and get OOM-killed (SIGKILL)
+# — the v0.2.0 release run failed on exactly this.  The release binary is
+# already stripped by the cargo profile (strip = true), so debug info adds
+# nothing here.  PKGBUILD options take precedence over makepkg.conf, so this
+# makes the package build deterministic on any system.
+options=('!debug')
+
 install=$pkgname.install
 
 source=()

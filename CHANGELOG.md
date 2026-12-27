@@ -4,6 +4,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] — 2026-12-27
+
+*Portal persistence completed: the app now reuses the `restore_token` so the
+screen-selection dialog is shown only once.*
+
+### Added
+
+- **Portal `restore_token` save/reuse** (`src/capture/mod.rs`): the app reads
+  the `restore_token` returned by `Start()` and re-passes it on the next
+  `SelectSources()`, enabling the portal to restore the session silently.
+  The token is stored in `$XDG_STATE_HOME/ambilight-rs/restore-token`
+  (fallback `$HOME/.local/state/...`), mode 0600, refreshed on every `Start`
+  (single-use token). 3 new tests (roundtrip, trim/empty, overwrite).
+
+### Fixed
+
+- **CI: Arch package build OOM-killed** — the release workflow's makepkg build
+  was SIGKILL-ed (out of memory) during the final fat-LTO link because
+  makepkg's `debug` option appended `-C debuginfo=2` to `RUSTFLAGS`.  The
+  PKGBUILD now pins `options=('!debug')` and the workflow clears
+  `DEBUG_RUSTFLAGS`, matching the portable build's memory profile.  (This is
+  why the v0.2.0 release run failed; v0.2.1 publishes cleanly.)
+
+### Verified
+
+- **Silent restore on KDE 6.8.4 / portal 1.22.2 (empirical):** after the
+  first confirmation with the "remember" box ticked, every service restart
+  restores the session without a dialog — `portal: restore_token saved
+  (persistence granted)` and first frame in ~0.3 s. 118/118 tests pass.
+
 ## [0.2.0] — 2026-12-27
 
 *Mission "APRIMORAMENTO ABSOLUTO": deep improvement of every component of the

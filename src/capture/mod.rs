@@ -633,6 +633,66 @@ pub struct CaptureSession {
     pub frame_rx: mpsc::UnboundedReceiver<Frame>,
 }
 
+/// Path of the portal session restore-token state file.
+///
+/// `$XDG_STATE_HOME/ambilight-rs/restore-token` when set, otherwise
+/// `$HOME/.local/state/ambilight-rs/restore-token` (mirrors the config-path
+/// fallback used for systemd --user services).  The token is session state,
+/// not user configuration, so it lives apart from `config.toml`.
+fn restore_token_path() -> Option<std::path::PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_STATE_HOME") {
+        return Some(std::path::Path::new(&xdg)
+            .join("ambilight-rs")
+            .join("restore-token"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return Some(std::path::Path::new(&home)
+            .join(".local")
+            .join("state")
+            .join("ambilight-rs")
+            .join("restore-token"));
+    }
+    None
+}
+
+/// Read the saved portal restore token from `p` (trimmed; empty → None).
+fn read_restore_token(p: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(p)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Write the portal restore token to `p` (0600 — it grants screen access).
+/// Creates the parent directory if needed.
+fn write_restore_token(p: &std::path::Path, token: &str) -> std::io::Result<()> {
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    use std::io::Write;
+    let mut f = std::fs::File::create(p)?;
+    f.write_all(token.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// Read the saved portal restore token, if any.
+fn load_restore_token() -> Option<String> {
+    restore_token_path().and_then(|p| read_restore_token(&p))
+}
+
+/// Write the portal restore token.  Best-effort: errors are ignored (a
+/// missing token only means the next start shows the dialog).
+fn save_restore_token(token: &str) {
+    if let Some(p) = restore_token_path() {
+        let _ = write_restore_token(&p, token);
+    }
+}
+
 /// Run the portal handshake and start capturing.  Blocks until the portal
 /// selection is made (the user may need to confirm a dialog).  Returns once
 /// the PipeWire thread is running.
@@ -643,15 +703,23 @@ pub async fn start(final_sync_speed_ms: i64) -> Result<CaptureSession> {
         .await
         .context("create screencast session")?;
 
+    let mut select_opts = SelectSourcesOptions::default()
+        .set_cursor_mode(CursorMode::HIDDEN)
+        .set_sources(SourceType::MONITOR)
+        .set_multiple(true)
+        .set_persist_mode(PersistMode::ExplicitlyRevoked);
+
+    // Re-use the saved restore token so the portal can restore the previous
+    // session silently (no dialog) when the backend honours persistence and
+    // the selected monitors still exist.  Invalid/expired tokens are ignored
+    // by the portal (spec: the user is prompted normally).
+    if let Some(saved) = load_restore_token() {
+        debug!("portal: passing saved restore_token (attempting silent restore)");
+        select_opts = select_opts.set_restore_token(saved.as_str());
+    }
+
     proxy
-        .select_sources(
-            &session,
-            SelectSourcesOptions::default()
-                .set_cursor_mode(CursorMode::HIDDEN)
-                .set_sources(SourceType::MONITOR)
-                .set_multiple(true)
-                .set_persist_mode(PersistMode::ExplicitlyRevoked),
-        )
+        .select_sources(&session, select_opts)
         .await
         .context("select_sources")?;
 
@@ -661,6 +729,19 @@ pub async fn start(final_sync_speed_ms: i64) -> Result<CaptureSession> {
         .context("start screencast")?
         .response()
         .context("start response")?;
+
+    // Persist the LATEST restore token.  The token is single-use: every
+    // Start() that grants persistence returns a fresh one, which must
+    // replace the saved value (see docs/screen-capture/restore-token.md).
+    match response.restore_token() {
+        Some(token) => {
+            save_restore_token(token);
+            info!("portal: restore_token saved (persistence granted)");
+        }
+        None => {
+            debug!("portal: no restore_token in response (persistence not granted)");
+        }
+    }
 
     let streams: Vec<ashpd::desktop::screencast::Stream> =
         response.streams().iter().cloned().collect();
@@ -763,6 +844,43 @@ pub async fn list_monitors() -> Result<Vec<Monitor>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_token_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("ambilight-rs-test-{}-{}", name, std::process::id()))
+    }
+
+    #[test]
+    fn restore_token_roundtrip() {
+        let p = temp_token_path("roundtrip");
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(read_restore_token(&p), None); // missing file → None
+        write_restore_token(&p, "tok-abc123").expect("write");
+        assert_eq!(read_restore_token(&p).as_deref(), Some("tok-abc123"));
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn restore_token_trimmed_and_empty() {
+        let p = temp_token_path("trim");
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::write(&p, "  tok-xyz  \n").expect("write");
+        assert_eq!(read_restore_token(&p).as_deref(), Some("tok-xyz"));
+        std::fs::write(&p, "   \n").expect("write");
+        assert_eq!(read_restore_token(&p), None); // whitespace-only → None
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn restore_token_overwrite_is_single_value() {
+        // The token is single-use: each Start() replaces the saved value.
+        let p = temp_token_path("overwrite");
+        write_restore_token(&p, "tok-1").expect("write");
+        write_restore_token(&p, "tok-2").expect("write");
+        assert_eq!(read_restore_token(&p).as_deref(), Some("tok-2"));
+        let _ = std::fs::remove_file(&p);
+    }
 
     #[test]
     fn edid_physical_size_parses_cm_to_mm() {
