@@ -168,13 +168,18 @@ fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
     let p = v * (1.0 - s);
     let q = v * (1.0 - f * s);
     let t = v * (1.0 - (1.0 - f) * s);
+    // Sector table (H/60 sector -> RGB blend).  Sector 4 covers hues
+    // [240°,300°) (blue->magenta) and sector 5 [300°,360°) (magenta->red).
+    // These two were once swapped, which rotated R<->B for every hue in
+    // [240°,360°): pure blue (0,0,255) came out magenta (255,0,255) — the
+    // "azul veio roxo" bug.  Sector 4 = (t, p, v), sector 5 = (v, p, q).
     let (r, g, b) = match i {
         0 => (v, t, p),
         1 => (q, v, p),
         2 => (p, v, t),
         3 => (p, q, v),
-        4 => (v, p, q),
-        _ => (t, p, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
     };
     (r * 255.0, g * 255.0, b * 255.0)
 }
@@ -321,5 +326,49 @@ mod tests {
         assert_eq!(out[2], Color::Undefined);
         assert!(matches!(out[0], Color::Rgb2 { .. }));
         assert!(matches!(out[1], Color::Rgb2 { .. }));
+    }
+
+    #[test]
+    fn hsv_roundtrip_preserves_all_hues() {
+        // Regression: the HSV sector table once had sectors 4 and 5 swapped,
+        // which rotated R<->B for every hue in [240°,360°) — pure blue
+        // (0,0,255) came out magenta (255,0,255) ("azul veio roxo").  Every
+        // hue must survive the rgb->hsv->rgb round-trip unchanged.
+        for (r, g, b) in [
+            (0, 0, 255),     // blue
+            (100, 0, 200),   // violet
+            (255, 0, 255),   // magenta
+            (255, 100, 200), // pink
+            (20, 20, 120),   // deep blue
+            (0, 255, 255),   // cyan
+            (255, 0, 0),     // red
+            (0, 255, 0),     // green
+            (255, 128, 0),   // orange
+            (100, 149, 237), // sky blue
+        ] {
+            let (h, s, v) = rgb_to_hsv(r as f64, g as f64, b as f64);
+            let (nr, ng, nb) = hsv_to_rgb(h, s, v);
+            assert!((nr - r as f64).abs() <= 1.0, "r {r} -> {nr}");
+            assert!((ng - g as f64).abs() <= 1.0, "g {g} -> {ng}");
+            assert!((nb - b as f64).abs() <= 1.0, "b {b} -> {nb}");
+        }
+    }
+
+    #[test]
+    fn blue_stays_blue_through_enhancement() {
+        // Integration: with the DEFAULT enhancer settings a pure/dark blue must
+        // stay blue-dominant, never flip to magenta/purple.
+        let e = Enhancer::default();
+        for (r, g, b) in [(0, 0, 255), (0, 0, 100), (30, 60, 200)] {
+            match e.apply_one(Color::Rgb2 { red: r, green: g, blue: b }) {
+                Color::Rgb2 { red, green, blue } => {
+                    assert!(
+                        blue > red && blue > green,
+                        "blue ({r},{g},{b}) became ({red},{green},{blue})"
+                    );
+                }
+                _ => panic!("expected Rgb2"),
+            }
+        }
     }
 }

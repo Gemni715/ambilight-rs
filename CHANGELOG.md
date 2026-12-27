@@ -4,6 +4,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] — 2026-12-27
+
+*Colour fix: the perceptual-enhancement HSV round-trip had sectors 4 and 5
+swapped, rotating red<->blue for every hue in [240°,360°) — blue scenes lit
+the lamps purple/magenta instead of blue.*
+
+### Fixed
+
+- **Blue rendered as purple/magenta** (`src/color/enhance.rs`): the
+  `hsv_to_rgb` sector table had sector 4 ([240°,300°), blue->magenta) and
+  sector 5 ([300°,360°), magenta->red) swapped, which rotated R<->B for every
+  hue in [240°,360°).  Pure blue (0,0,255) came out magenta (255,0,255) — the
+  "azul veio roxo" report.  The sector table is corrected (sector 4 =
+  `(t,p,v)`, sector 5 = `(v,p,q)`); hue now round-trips exactly across the
+  whole colour wheel.  2 new regression tests (HSV round-trip over 10 hues;
+  blue stays blue through the full enhancer).
+
+### Verified
+
+- 120/120 tests pass (2 new).  Full colour pipeline audited end-to-end
+  (capture RGB triples -> border sampling -> calibration -> enhancement ->
+  temporal smoothing -> low-light -> layout proto -> USB): channel order
+  `(R,G,B)` preserved at every stage; `hsl_saturate` is the identity at the
+  default `syncSaturation=0`; compression scales all channels uniformly (hue
+  preserved); the faithful path matches the JS reference.
+
 ## [0.2.1] — 2026-12-27
 
 *Portal persistence completed: the app now reuses the `restore_token` so the
