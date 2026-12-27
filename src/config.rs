@@ -8,7 +8,7 @@
 //! SAME JS coercion semantics:
 //!
 //!  * `syncColor`, `syncSpeed`, `fpsOptimization` — truthy pattern:
-//!        `store.get(k) ? store.get(k) : <default>`  (0 / undefined -> default)
+//!    `store.get(k) ? store.get(k) : <default>`  (0 / undefined -> default)
 //!  * `isLightCompression` — `undefined === v ? 1 : v`  (None -> 1, Some(0) -> 0)
 //!  * `syncSaturation`     — `undefined === v ? 0 : v`  (None -> 0)
 //!
@@ -331,8 +331,17 @@ mod tests {
             },
             ..Default::default()
         };
-        assert_eq!(Store::from_config(&mk("ring")).temporal_mode, TemporalMode::Ring);
-        assert_eq!(Store::from_config(&mk("off")).temporal_mode, TemporalMode::Off);
-        assert_eq!(Store::from_config(&mk("adaptive")).temporal_mode, TemporalMode::Adaptive);
+        assert_eq!(
+            Store::from_config(&mk("ring")).temporal_mode,
+            TemporalMode::Ring
+        );
+        assert_eq!(
+            Store::from_config(&mk("off")).temporal_mode,
+            TemporalMode::Off
+        );
+        assert_eq!(
+            Store::from_config(&mk("adaptive")).temporal_mode,
+            TemporalMode::Adaptive
+        );
     }
 }

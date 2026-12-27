@@ -219,8 +219,16 @@ mod tests {
     fn custom_light_effect_layout() {
         let p = proto();
         let colors = vec![
-            Color::Rgb2 { red: 1, green: 2, blue: 3 },
-            Color::Rgb2 { red: 4, green: 5, blue: 6 },
+            Color::Rgb2 {
+                red: 1,
+                green: 2,
+                blue: 3,
+            },
+            Color::Rgb2 {
+                red: 4,
+                green: 5,
+                blue: 6,
+            },
         ];
         let b = p.excute_custom_light_effect(&colors, 7).unwrap();
         assert_eq!(b.len(), 64);
@@ -255,6 +263,6 @@ mod tests {
         // Reference value computed from the JS implementation for a known input.
         let data = [83, 67, 7, 2, 128];
         let crc = KbProtocol::crc(&data, 5);
-        assert!(crc >= 0 && crc < 32768);
+        assert!((0..32768).contains(&crc));
     }
 }

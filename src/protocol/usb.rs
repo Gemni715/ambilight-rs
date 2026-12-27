@@ -312,7 +312,14 @@ impl UsbProtocol {
     }
 
     /// `setLedQuantity(e,t,r,n,i)` — delegates to setDeviceInfo, 5th arg dropped.
-    pub fn set_led_quantity(&self, e: i32, t: i32, r: i32, n: i32, _i: i32) -> Result<Vec<u8>, String> {
+    pub fn set_led_quantity(
+        &self,
+        e: i32,
+        t: i32,
+        r: i32,
+        n: i32,
+        _i: i32,
+    ) -> Result<Vec<u8>, String> {
         self.set_device_info(e, t, r, n)
     }
 }

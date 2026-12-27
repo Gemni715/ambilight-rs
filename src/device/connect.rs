@@ -2,9 +2,9 @@
 //!
 //!  * module 64025  ConnManager      (per-device connect + type/product type)
 //!  * module 96439  ConnectSingleton (autoConnect enumeration + dedupe + the
-//!                                    store fallback + the getDeviceData payload)
+//!    store fallback + the getDeviceData payload)
 //!  * module 70112  dongle children   (parse the dongle report into children)
-//!  * `Fe()` / `ze()` from index.js   (the 3 s dongle-children poller)
+//!  * `Fe()` / `ze()` from index.js (the 3 s dongle-children poller)
 //!
 //! The headless port replaces the renderer's `addDevice` merge with
 //! [`DeviceRegistrar::add_device`]: default template (18798) + detected info +
@@ -21,9 +21,9 @@ use tokio::time::sleep;
 use tracing::{info, warn};
 
 use super::{
-    ble_location_convert, ble_wire_map_convert, check_device_type, is_in_valid_uuid,
-    join_decimal, to_hex, BleDevice, DeviceEntry, DeviceObject, DongleChild, DongleDevice,
-    FullInfo, HidDevice, SerialDevice, BLE_PID, DONGLE_PID, KEYBOARD_PID, LIGHT_PID, MOUSE_PID,
+    ble_location_convert, ble_wire_map_convert, check_device_type, is_in_valid_uuid, join_decimal,
+    to_hex, BleDevice, DeviceEntry, DeviceObject, DongleChild, DongleDevice, FullInfo, HidDevice,
+    SerialDevice, BLE_PID, DONGLE_PID, KEYBOARD_PID, LIGHT_PID, MOUSE_PID,
 };
 use crate::capture::Monitor;
 use crate::color::Calibration;
@@ -77,17 +77,17 @@ pub struct DevicePayload {
 /// 70112 `static list(e)` — parse `getDongleInfo()` output.
 ///
 /// ```js
- /// const t = e.readUInt16BE(2),            // total length
- ///       o = e.slice(10, t - 1),           // payload
- ///       s = o.length / 28;
- /// if (o.length % 28 == 0) for each 28-byte child a:
- ///   mac = a[0..6]; path = uuid = mac.hex
- ///   version = a[6..9].join(".")
- ///   id = a[9..13].hex
- ///   lampsAmount = a[14]; location = bleLocationConvert(a[15])
- ///   edgeNumber = a[16]; installationMethod = a[17]
- ///   wireMap = bleWireMapConvert(a[18]); whiteColorDriver = a[24]
- /// ```
+/// const t = e.readUInt16BE(2),            // total length
+///       o = e.slice(10, t - 1),           // payload
+///       s = o.length / 28;
+/// if (o.length % 28 == 0) for each 28-byte child a:
+///   mac = a[0..6]; path = uuid = mac.hex
+///   version = a[6..9].join(".")
+///   id = a[9..13].hex
+///   lampsAmount = a[14]; location = bleLocationConvert(a[15])
+///   edgeNumber = a[16]; installationMethod = a[17]
+///   wireMap = bleWireMapConvert(a[18]); whiteColorDriver = a[24]
+/// ```
 pub fn parse_dongle_children(buf: &[u8]) -> Vec<DongleChild> {
     if buf.len() < 4 {
         return Vec::new();
@@ -468,7 +468,12 @@ pub struct ConnectSingleton {
 }
 
 impl ConnectSingleton {
-    pub fn new(devices: DeviceRegistry, events: EventTx, packet_id: SharedPacketId, config: AppConfig) -> Self {
+    pub fn new(
+        devices: DeviceRegistry,
+        events: EventTx,
+        packet_id: SharedPacketId,
+        config: AppConfig,
+    ) -> Self {
         Self {
             devices,
             events,
@@ -512,7 +517,11 @@ impl ConnectSingleton {
     }
 
     /// The body of one autoConnect iteration (the original's `try { ... }`).
-    async fn connect_one(&self, u: &DiscoveredDevice, registrar: &DeviceRegistrar) -> Result<(), String> {
+    async fn connect_one(
+        &self,
+        u: &DiscoveredDevice,
+        registrar: &DeviceRegistrar,
+    ) -> Result<(), String> {
         let path = u.path.clone();
         let mut cm = ConnManager::new(self.events.clone(), self.packet_id.clone());
 
@@ -572,7 +581,10 @@ impl ConnectSingleton {
         let h = cm.get_product_type();
 
         // Store fallback: unknown catalog id + hid + version < 1.7.3.
-        if crate::catalog::find(&dd.id).is_none() && f == "hid" && compare(&dd.version, "1.7.3", "<")? {
+        if crate::catalog::find(&dd.id).is_none()
+            && f == "hid"
+            && compare(&dd.version, "1.7.3", "<")?
+        {
             let saved_id: Option<String> = self
                 .config
                 .devices
@@ -596,7 +608,9 @@ impl ConnectSingleton {
             };
             let i = if bytes.len() >= 3 { bytes[2] as i32 } else { 0 };
             if let Some(cd) = cm.current_device.as_ref() {
-                let _ = cd.set_device_info(n, i, dd.display_size, dd.lamps_amount).await;
+                let _ = cd
+                    .set_device_info(n, i, dd.display_size, dd.lamps_amount)
+                    .await;
             }
             dd.id = new_id; // payload id changes; the device object keeps its own.
         }
@@ -718,7 +732,11 @@ impl DonglePoller {
         // Current children (device objects with isDongleChild === true).
         let current_children: Vec<Arc<DeviceObject>> = {
             let devices = self.devices.lock().unwrap();
-            devices.iter().filter(|d| d.is_dongle_child()).cloned().collect()
+            devices
+                .iter()
+                .filter(|d| d.is_dongle_child())
+                .cloned()
+                .collect()
         };
 
         // Hardware children.
@@ -796,7 +814,9 @@ impl DonglePoller {
                 }) {
                     let removed = devices.remove(pos);
                     removed.disconnect();
-                    let _ = self.events.send(TransportEvent::Disconnected(child.path.clone()));
+                    let _ = self
+                        .events
+                        .send(TransportEvent::Disconnected(child.path.clone()));
                 }
             }
             if let Some(payload) = payloads.get(&child.uuid) {

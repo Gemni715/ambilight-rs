@@ -112,15 +112,31 @@ mod tests {
     fn single_frame_average_is_identity() {
         let mut map = HashMap::new();
         let frame = vec![
-            Color::Rgb2 { red: 10, green: 20, blue: 30 },
-            Color::Rgb2 { red: 40, green: 50, blue: 60 },
+            Color::Rgb2 {
+                red: 10,
+                green: 20,
+                blue: 30,
+            },
+            Color::Rgb2 {
+                red: 40,
+                green: 50,
+                blue: 60,
+            },
         ];
         let out = ring_average(&mut map, "u", frame);
         assert_eq!(
             out,
             vec![
-                Color::Rgb2 { red: 10, green: 20, blue: 30 },
-                Color::Rgb2 { red: 40, green: 50, blue: 60 },
+                Color::Rgb2 {
+                    red: 10,
+                    green: 20,
+                    blue: 30
+                },
+                Color::Rgb2 {
+                    red: 40,
+                    green: 50,
+                    blue: 60
+                },
             ]
         );
     }
@@ -131,35 +147,80 @@ mod tests {
         ring_average(
             &mut map,
             "u",
-            vec![Color::Rgb2 { red: 10, green: 0, blue: 0 }],
+            vec![Color::Rgb2 {
+                red: 10,
+                green: 0,
+                blue: 0,
+            }],
         );
         let out = ring_average(
             &mut map,
             "u",
-            vec![Color::Rgb2 { red: 21, green: 0, blue: 0 }],
+            vec![Color::Rgb2 {
+                red: 21,
+                green: 0,
+                blue: 0,
+            }],
         );
         // (10+21)/2 = 15.5 -> Math.round -> 16
-        assert_eq!(out, vec![Color::Rgb2 { red: 16, green: 0, blue: 0 }]);
+        assert_eq!(
+            out,
+            vec![Color::Rgb2 {
+                red: 16,
+                green: 0,
+                blue: 0
+            }]
+        );
     }
 
     #[test]
     fn ring_caps_at_ten() {
         let mut map = HashMap::new();
         for i in 0..15 {
-            ring_average(&mut map, "u", vec![Color::Rgb2 { red: i, green: 0, blue: 0 }]);
+            ring_average(
+                &mut map,
+                "u",
+                vec![Color::Rgb2 {
+                    red: i,
+                    green: 0,
+                    blue: 0,
+                }],
+            );
         }
         let ring = &map["u"];
         assert_eq!(ring.len(), 10);
         // last 10 frames are 5..=14 -> sum=95, avg=9.5 -> 10
-        assert_eq!(ring[0], vec![Color::Rgb2 { red: 5, green: 0, blue: 0 }]);
+        assert_eq!(
+            ring[0],
+            vec![Color::Rgb2 {
+                red: 5,
+                green: 0,
+                blue: 0
+            }]
+        );
     }
 
     #[test]
     fn undefined_pixel_is_nan_to_zero() {
         let mut map = HashMap::new();
         ring_average(&mut map, "u", vec![Color::Undefined]);
-        let out = ring_average(&mut map, "u", vec![Color::Rgb2 { red: 100, green: 0, blue: 0 }]);
+        let out = ring_average(
+            &mut map,
+            "u",
+            vec![Color::Rgb2 {
+                red: 100,
+                green: 0,
+                blue: 0,
+            }],
+        );
         // first frame undefined poisons the accumulator -> NaN -> 0
-        assert_eq!(out, vec![Color::Rgb2 { red: 0, green: 0, blue: 0 }]);
+        assert_eq!(
+            out,
+            vec![Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0
+            }]
+        );
     }
 }

@@ -14,6 +14,7 @@
 //!  * `getCenterAreaCenterColors`— pushes possibly-undefined pixels.
 //!  * `getAroundAreaAvgColors`   — `n+=r.red` THROWS on an undefined pixel.
 //!  * `getAroundAreaCenterColors`— pushes possibly-undefined pixels.
+//!
 //! The `Err` variants model those throws; the caller (sync engine) catches per
 //! frame and logs (documented deviation: the original crashes `De()`).
 
@@ -110,7 +111,11 @@ pub fn center_avg_colors(
             } else {
                 (0, 0, 0)
             };
-            m.push(Color::Rgb2 { red: w2, green: b2, blue: x2 });
+            m.push(Color::Rgb2 {
+                red: w2,
+                green: b2,
+                blue: x2,
+            });
         }
     }
     if portrait {
@@ -204,7 +209,11 @@ pub fn around_avg_colors(
             } else {
                 (0, 0, 0) // NaN -> 0 (equivalent downstream)
             };
-            d.push(Color::Rgb2 { red: r2, green: g2, blue: b2 });
+            d.push(Color::Rgb2 {
+                red: r2,
+                green: g2,
+                blue: b2,
+            });
         }
     }
     if portrait {
@@ -256,14 +265,46 @@ mod tests {
     fn frame() -> Vec<Color> {
         // row0: red red green green ; row1: blue blue white white
         vec![
-            Color::Rgb2 { red: 255, green: 0, blue: 0 },
-            Color::Rgb2 { red: 255, green: 0, blue: 0 },
-            Color::Rgb2 { red: 0, green: 255, blue: 0 },
-            Color::Rgb2 { red: 0, green: 255, blue: 0 },
-            Color::Rgb2 { red: 0, green: 0, blue: 255 },
-            Color::Rgb2 { red: 0, green: 0, blue: 255 },
-            Color::Rgb2 { red: 255, green: 255, blue: 255 },
-            Color::Rgb2 { red: 255, green: 255, blue: 255 },
+            Color::Rgb2 {
+                red: 255,
+                green: 0,
+                blue: 0,
+            },
+            Color::Rgb2 {
+                red: 255,
+                green: 0,
+                blue: 0,
+            },
+            Color::Rgb2 {
+                red: 0,
+                green: 255,
+                blue: 0,
+            },
+            Color::Rgb2 {
+                red: 0,
+                green: 255,
+                blue: 0,
+            },
+            Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 255,
+            },
+            Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 255,
+            },
+            Color::Rgb2 {
+                red: 255,
+                green: 255,
+                blue: 255,
+            },
+            Color::Rgb2 {
+                red: 255,
+                green: 255,
+                blue: 255,
+            },
         ]
     }
 
@@ -290,7 +331,11 @@ mod tests {
         // centre reaches row 2 which is out of range, exactly like the JS
         // `e[9] === undefined`).
         let frame: Vec<Color> = (0..16i32)
-            .map(|i| Color::Rgb2 { red: i, green: 0, blue: 0 })
+            .map(|i| Color::Rgb2 {
+                red: i,
+                green: 0,
+                blue: 0,
+            })
             .collect();
         let out = center_center_colors(&frame, 4, 4, 1, 2, 2);
         assert_eq!(out.len(), 4);
@@ -344,7 +389,11 @@ mod tests {
         // samples first, which on a tiny frame yields Undefined pixels).
         // f[n*2+o] = distinct value so the mapping is traceable.
         let f: Vec<Color> = (0..8i32)
-            .map(|r| Color::Rgb2 { red: r, green: 0, blue: 0 })
+            .map(|r| Color::Rgb2 {
+                red: r,
+                green: 0,
+                blue: 0,
+            })
             .collect();
         let out = rotate(&f, 2, 4, 270);
         assert_eq!(out.len(), 8);

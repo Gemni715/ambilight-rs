@@ -38,10 +38,10 @@
 // original module graph).
 #![allow(dead_code)]
 
+mod capture;
 mod catalog;
 mod color;
 mod config;
-mod capture;
 mod device;
 mod gui;
 mod protocol;
@@ -65,9 +65,7 @@ use tracing::{debug, info, warn};
 
 use crate::capture::Monitor;
 use crate::config::{AppConfig, Store};
-use crate::device::connect::{
-    new_registry, ConnectSingleton, ConnManager, DeviceRegistrar,
-};
+use crate::device::connect::{new_registry, ConnManager, ConnectSingleton, DeviceRegistrar};
 use crate::device::{DeviceEntry, DeviceObject};
 use crate::protocol::SharedPacketId;
 use crate::sync::{SyncEngine, SyncRunner};
@@ -107,9 +105,11 @@ enum Command {
 }
 
 /// Resolve the config path: `--config` > `$XDG_CONFIG_HOME/ambilight-rs/config.toml`
-/// > `$HOME/.config/ambilight-rs/config.toml` > `./config.toml`.  A missing file
-/// yields the default config.  The `$HOME` fallback covers environments without
-/// `XDG_CONFIG_HOME` (e.g. systemd --user services — mission priority 8).
+/// > `$HOME/.config/ambilight-rs/config.toml` > `./config.toml`.
+///
+/// A missing file yields the default config.  The `$HOME` fallback covers
+/// environments without `XDG_CONFIG_HOME` (e.g. systemd --user services —
+/// mission priority 8).
 fn resolve_config_path(explicit: Option<&Path>) -> PathBuf {
     if let Some(p) = explicit {
         return p.to_path_buf();
@@ -121,7 +121,10 @@ fn resolve_config_path(explicit: Option<&Path>) -> PathBuf {
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        let p = Path::new(&home).join(".config").join("ambilight-rs").join("config.toml");
+        let p = Path::new(&home)
+            .join(".config")
+            .join("ambilight-rs")
+            .join("config.toml");
         if p.exists() {
             return p;
         }
@@ -165,6 +168,7 @@ fn try_instance_lock() -> Result<Option<std::fs::File>> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
+        .truncate(false)
         .open(&path)
         .with_context(|| format!("instance lock {}", path.display()))?;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
@@ -181,7 +185,8 @@ fn try_instance_lock() -> Result<Option<std::fs::File>> {
 /// Human-readable message for the "already running" case.
 fn already_running_message() -> String {
     "outra instância do ambilight-rs já está em execução — encerrando.\n\
-     (se o serviço systemd está ativo: systemctl --user status ambilight-rs)".to_string()
+     (se o serviço systemd está ativo: systemctl --user status ambilight-rs)"
+        .to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -250,25 +255,31 @@ async fn run(config_arg: &Option<PathBuf>) -> Result<()> {
     // Device registry (96439 `Se.devices`), shared packet id, ConnectSingleton.
     let devices = new_registry();
     let packet_id: SharedPacketId = protocol::new_shared_packet_id();
-    let singleton = ConnectSingleton::new(devices.clone(), event_tx.clone(), packet_id.clone(), cfg.clone());
+    let singleton = ConnectSingleton::new(
+        devices.clone(),
+        event_tx.clone(),
+        packet_id.clone(),
+        cfg.clone(),
+    );
 
     // The entries list (`Le` equivalent) + monitors, shared with the sync
     // engine and the registrar.
     let entries: Arc<Mutex<Vec<DeviceEntry>>> = Arc::new(Mutex::new(Vec::new()));
     let monitors: Arc<Mutex<Vec<Monitor>>> = Arc::new(Mutex::new(Vec::new()));
-    let registrar = Arc::new(DeviceRegistrar::new(entries.clone(), monitors.clone(), cfg.clone()));
+    let registrar = Arc::new(DeviceRegistrar::new(
+        entries.clone(),
+        monitors.clone(),
+        cfg.clone(),
+    ));
 
     // Dongle-children poller (`Fe()`): `active` mirrors `Ne` (toggled by the
     // `dongleScan` event).
-    let poller = Arc::new({
-        let p = crate::device::connect::DonglePoller::new(
-            devices.clone(),
-            registrar.clone(),
-            packet_id.clone(),
-            event_tx.clone(),
-        );
-        p
-    });
+    let poller = Arc::new(crate::device::connect::DonglePoller::new(
+        devices.clone(),
+        registrar.clone(),
+        packet_id.clone(),
+        event_tx.clone(),
+    ));
     let poller_active = poller.active.clone();
     let poller_stop = poller.stop.clone();
 
@@ -429,11 +440,20 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
 
     let devices = new_registry();
     let packet_id: SharedPacketId = protocol::new_shared_packet_id();
-    let singleton = ConnectSingleton::new(devices.clone(), event_tx.clone(), packet_id.clone(), cfg.clone());
+    let singleton = ConnectSingleton::new(
+        devices.clone(),
+        event_tx.clone(),
+        packet_id.clone(),
+        cfg.clone(),
+    );
 
     let entries: Arc<Mutex<Vec<DeviceEntry>>> = Arc::new(Mutex::new(Vec::new()));
     let monitors: Arc<Mutex<Vec<Monitor>>> = Arc::new(Mutex::new(Vec::new()));
-    let registrar = Arc::new(DeviceRegistrar::new(entries.clone(), monitors.clone(), cfg.clone()));
+    let registrar = Arc::new(DeviceRegistrar::new(
+        entries.clone(),
+        monitors.clone(),
+        cfg.clone(),
+    ));
 
     let poller = Arc::new(crate::device::connect::DonglePoller::new(
         devices.clone(),
@@ -625,7 +645,9 @@ async fn hotplug_watcher(
 // ---------------------------------------------------------------------------
 
 async fn list_monitors() -> Result<()> {
-    let monitors = capture::list_monitors().await.context("portal list monitors")?;
+    let monitors = capture::list_monitors()
+        .await
+        .context("portal list monitors")?;
     if monitors.is_empty() {
         println!("no monitors reported by the portal");
         return Ok(());
@@ -693,10 +715,7 @@ fn print_config(config_arg: &Option<PathBuf>) -> Result<()> {
     );
     println!(
         "temporal            = {:?} (base={}, fast={}, threshold={})",
-        store.temporal_mode,
-        store.temporal_base,
-        store.temporal_fast,
-        store.temporal_threshold
+        store.temporal_mode, store.temporal_base, store.temporal_fast, store.temporal_threshold
     );
     println!(
         "sampling            = {} (strip={})",

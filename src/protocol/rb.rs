@@ -59,7 +59,14 @@ impl RbProtocol {
     }
 
     /// `setDeviceInfo(e,t,r,o,s)` — 13 bytes (5 arguments, unlike the USB one).
-    pub fn set_device_info(&self, e: i32, t: i32, r: i32, o: i32, s: i32) -> Result<Vec<u8>, String> {
+    pub fn set_device_info(
+        &self,
+        e: i32,
+        t: i32,
+        r: i32,
+        o: i32,
+        s: i32,
+    ) -> Result<Vec<u8>, String> {
         let id = self.set_id() as f64;
         let mut buf = vec![0u8; 13];
         write_rb(&mut buf);
@@ -106,7 +113,12 @@ impl RbProtocol {
     /// Build a 20-byte notSyncEffect packet.  `vals` are the three value
     /// slots at 12..14; `None` writes 255.  The same sub-action and values are
     /// repeated at 15..18.
-    fn not_sync_effect(&self, mac: &[u8], sub: i32, vals: [Option<i32>; 3]) -> Result<Vec<u8>, String> {
+    fn not_sync_effect(
+        &self,
+        mac: &[u8],
+        sub: i32,
+        vals: [Option<i32>; 3],
+    ) -> Result<Vec<u8>, String> {
         let id = self.set_id() as f64;
         let mut buf = vec![0u8; 20];
         write_rb(&mut buf);
@@ -117,15 +129,13 @@ impl RbProtocol {
             js_write_u8(&mut buf, 5 + k, byte_or_zero(mac, k) as f64)?;
         }
         js_write_u8(&mut buf, 11, sub as f64)?;
-        for k in 0..3 {
-            let v = vals[k].unwrap_or(255);
-            js_write_u8(&mut buf, 12 + k, v as f64)?;
-        }
+        js_write_u8(&mut buf, 12, vals[0].unwrap_or(255) as f64)?;
+        js_write_u8(&mut buf, 13, vals[1].unwrap_or(255) as f64)?;
+        js_write_u8(&mut buf, 14, vals[2].unwrap_or(255) as f64)?;
         js_write_u8(&mut buf, 15, sub as f64)?;
-        for k in 0..3 {
-            let v = vals[k].unwrap_or(255);
-            js_write_u8(&mut buf, 16 + k, v as f64)?;
-        }
+        js_write_u8(&mut buf, 16, vals[0].unwrap_or(255) as f64)?;
+        js_write_u8(&mut buf, 17, vals[1].unwrap_or(255) as f64)?;
+        js_write_u8(&mut buf, 18, vals[2].unwrap_or(255) as f64)?;
         let cks = checksum(&buf);
         js_write_u8(&mut buf, 19, cks as f64)?;
         Ok(buf)
@@ -256,7 +266,14 @@ impl RbProtocol {
 
     /// `setSyncScreen(e,t,r,o,s)` — "RB" header, NO "SC" quirk.  Length
     /// `10 + e.length`; colour triplets from offset 9.
-    pub fn set_sync_screen(&self, e: &[i32], t: i32, r: i32, o: i32, s: i32) -> Result<Vec<u8>, String> {
+    pub fn set_sync_screen(
+        &self,
+        e: &[i32],
+        t: i32,
+        r: i32,
+        o: i32,
+        s: i32,
+    ) -> Result<Vec<u8>, String> {
         let id = self.set_id() as f64;
         let len = 10 + e.len();
         let mut buf = vec![0u8; len];
@@ -284,13 +301,7 @@ impl RbProtocol {
 }
 
 fn clamp_5_100(t: i32) -> i32 {
-    if t < 5 {
-        5
-    } else if t > 100 {
-        100
-    } else {
-        t
-    }
+    t.clamp(5, 100)
 }
 
 #[cfg(test)]

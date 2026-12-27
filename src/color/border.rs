@@ -73,8 +73,8 @@ pub fn border_grid_colors(
     let divisor = divisor.max(1) as usize;
     // div_ceil — matches the capture stage's downsampling exactly
     // (`ow = w.div_ceil(SAMPLING_RATE)` in `capture/mod.rs`).
-    let mut ow = ((width.max(1) as usize) + divisor - 1) / divisor;
-    let mut oh = ((height.max(1) as usize) + divisor - 1) / divisor;
+    let mut ow = (width.max(1) as usize).div_ceil(divisor);
+    let mut oh = (height.max(1) as usize).div_ceil(divisor);
     // Malformed-frame guard: if the declared dimensions need more pixels than
     // the frame actually contains, derive them from the byte count instead.
     if ow.saturating_mul(oh) > total {
@@ -95,7 +95,14 @@ pub fn border_grid_colors(
     let p = (oh / rows).max(1);
     let strip = (strip.max(1) as usize).min(ow.min(oh));
 
-    let mut out: Vec<Color> = vec![Color::Rgb2 { red: 0, green: 0, blue: 0 }; cols * rows];
+    let mut out: Vec<Color> = vec![
+        Color::Rgb2 {
+            red: 0,
+            green: 0,
+            blue: 0
+        };
+        cols * rows
+    ];
 
     for t in 0..rows {
         for r in 0..cols {
@@ -141,7 +148,15 @@ pub fn border_grid_colors(
 /// Average the RGB triples in the rectangle `[x0,x1) x [y0,y1)` (clamped to
 /// the frame).  No in-range pixel -> `Color::Undefined` (original throw
 /// semantics).
-fn sample_avg(frame: &[u8], ow: usize, oh: usize, x0: usize, y0: usize, x1: usize, y1: usize) -> Color {
+fn sample_avg(
+    frame: &[u8],
+    ow: usize,
+    oh: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+) -> Color {
     let x0 = x0.min(ow);
     let x1 = x1.min(ow).max(x0);
     let y0 = y0.min(oh);
@@ -193,7 +208,11 @@ mod tests {
 
     /// Build a `ow x oh` frame of RGB triples, all black unless `paint` says
     /// otherwise.
-    fn frame(ow: usize, oh: usize, paint: impl Fn(usize, usize) -> Option<(u8, u8, u8)>) -> Vec<u8> {
+    fn frame(
+        ow: usize,
+        oh: usize,
+        paint: impl Fn(usize, usize) -> Option<(u8, u8, u8)>,
+    ) -> Vec<u8> {
         let mut v = vec![0u8; ow * oh * 3];
         for y in 0..oh {
             for x in 0..ow {
@@ -225,16 +244,16 @@ mod tests {
         let out = border_grid_colors(&f, 6, 6, 1, 3, 2, 1);
         assert_eq!(out.len(), 6);
         // Top row cells (t=0): red strip.
-        for r in 0..3 {
-            match out[r] {
-                Color::Rgb2 { red, .. } => assert_eq!(red, 200, "top cell {r}"),
+        for (r, c) in out.iter().enumerate().take(3) {
+            match c {
+                Color::Rgb2 { red, .. } => assert_eq!(*red, 200, "top cell {r}"),
                 _ => panic!("top cell {r} not Rgb2"),
             }
         }
         // Bottom row cells (t=1): blue strip.
-        for r in 0..3 {
-            match out[3 + r] {
-                Color::Rgb2 { blue, .. } => assert_eq!(blue, 200, "bottom cell {r}"),
+        for (r, c) in out.iter().enumerate().skip(3) {
+            match c {
+                Color::Rgb2 { blue, .. } => assert_eq!(*blue, 200, "bottom cell {r}"),
                 _ => panic!("bottom cell {r} not Rgb2"),
             }
         }
@@ -245,9 +264,9 @@ mod tests {
         // 6x6 frame, 3x3 grid: middle row cells are on the left/right column.
         // Left strip (col 0) green, right strip (col 5) magenta.
         let f = frame(6, 6, |x, y| {
-            if x == 0 && y >= 2 && y <= 3 {
+            if x == 0 && (2..=3).contains(&y) {
                 Some((0, 200, 0))
-            } else if x == 5 && y >= 2 && y <= 3 {
+            } else if x == 5 && (2..=3).contains(&y) {
                 Some((200, 0, 200))
             } else {
                 None
@@ -256,12 +275,12 @@ mod tests {
         let out = border_grid_colors(&f, 6, 6, 1, 3, 3, 1);
         assert_eq!(out.len(), 9);
         // Cell (r=0, t=1) -> left strip -> green.
-        match out[1 * 3 + 0] {
+        match out[3] {
             Color::Rgb2 { green, .. } => assert_eq!(green, 200),
             _ => panic!("left cell"),
         }
         // Cell (r=2, t=1) -> right strip -> magenta.
-        match out[1 * 3 + 2] {
+        match out[5] {
             Color::Rgb2 { red, blue, .. } => {
                 assert_eq!(red, 200);
                 assert_eq!(blue, 200);
@@ -269,7 +288,7 @@ mod tests {
             _ => panic!("right cell"),
         }
         // Interior cell (r=1, t=1) -> block centre (3,3) -> black (unpainted).
-        match out[1 * 3 + 1] {
+        match out[4] {
             Color::Rgb2 { red, green, blue } => {
                 assert_eq!((red, green, blue), (0, 0, 0));
             }

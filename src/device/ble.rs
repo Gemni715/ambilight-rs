@@ -19,18 +19,18 @@
 
 use std::sync::{Arc, Mutex};
 
-use tokio::time::sleep;
 use std::time::Duration;
+use tokio::time::sleep;
 
 use crate::protocol::rb::RbProtocol;
 use crate::protocol::SharedPacketId;
 use crate::transport::hidrb::HidRbTransport;
 
-use super::{
-    ble_location_convert, ble_wire_map_convert, byte_at, join_decimal_opt, to_hex, FullInfo,
-    DongleChild,
-};
 use super::hid::js_slice;
+use super::{
+    ble_location_convert, ble_wire_map_convert, byte_at, join_decimal_opt, to_hex, DongleChild,
+    FullInfo,
+};
 
 pub struct BleDevice {
     pub transport: Arc<HidRbTransport>,
@@ -112,7 +112,7 @@ impl BleDevice {
     /// 73914 `getDeviceFullInfo()` — exact parsing above.
     pub async fn get_device_full_info(&self) -> Result<FullInfo, String> {
         let req = self.protocol.get_device_full_info()?;
-        let t = self.transport.write(&req).await.map_err(|e| e)?;
+        let t = self.transport.write(&req).await?;
 
         let id = to_hex(&js_slice(&t, 15, 19));
         let mac = js_slice(&t, 6, 12);
@@ -135,7 +135,7 @@ impl BleDevice {
         sleep(Duration::from_millis(80)).await;
         let mac_now = self.mac.lock().unwrap().clone();
         let w = self.protocol.set_open_url(&mac_now, 0)?;
-        let _ = self.transport.write(&w).await.map_err(|e| e)?;
+        let _ = self.transport.write(&w).await?;
 
         Ok(FullInfo {
             id,
@@ -164,9 +164,11 @@ impl BleDevice {
     /// writeWithoutResponse NOT awaited.
     pub fn set_section_led(&self, e: &[i32]) {
         let mac = self.mac.lock().unwrap().clone();
-        let t = if e.len() > 3 { *e.get(1).unwrap_or(&0) } else { *e.get(0).unwrap_or(&0) };
-        let r = if e.len() > 3 { *e.get(2).unwrap_or(&0) } else { *e.get(1).unwrap_or(&0) };
-        let n = if e.len() > 3 { *e.get(3).unwrap_or(&0) } else { *e.get(2).unwrap_or(&0) };
+        let (t, r, n) = if e.len() > 3 {
+            (e[1], e[2], e[3])
+        } else {
+            (e[0], e[1], e[2])
+        };
         if let Ok(req) = self.protocol.set_section_led(&mac, t, r, n) {
             self.transport.issue(&req);
         }

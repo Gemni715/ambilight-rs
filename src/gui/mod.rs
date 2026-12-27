@@ -197,7 +197,10 @@ impl eframe::App for GuiApp {
                 } else {
                     ("Estado: DESLIGADO", egui::Color32::from_rgb(210, 90, 80))
                 };
-                ui.colored_label(state_color, egui::RichText::new(state_text).size(18.0).strong());
+                ui.colored_label(
+                    state_color,
+                    egui::RichText::new(state_text).size(18.0).strong(),
+                );
                 ui.add_space(10.0);
 
                 // ---- the Liga/Desliga button --------------------------------
@@ -207,7 +210,10 @@ impl eframe::App for GuiApp {
                     ("Ligar", egui::Color32::from_rgb(60, 160, 95))
                 };
                 let button = egui::Button::new(
-                    egui::RichText::new(label).size(26.0).strong().color(egui::Color32::WHITE),
+                    egui::RichText::new(label)
+                        .size(26.0)
+                        .strong()
+                        .color(egui::Color32::WHITE),
                 )
                 .fill(color)
                 .corner_radius(10.0)
@@ -215,10 +221,7 @@ impl eframe::App for GuiApp {
                 if ui.add_sized(egui::Vec2::new(240.0, 64.0), button).clicked() {
                     self.toggle();
                 }
-                ui.colored_label(
-                    egui::Color32::GRAY,
-                    "Enter ou Espaço também alternam",
-                );
+                ui.colored_label(egui::Color32::GRAY, "Enter ou Espaço também alternam");
                 ui.add_space(8.0);
 
                 // ---- capture status ----------------------------------------
@@ -308,17 +311,23 @@ impl eframe::App for GuiApp {
 /// Open the window (blocks until it closes).  Call from the main thread
 /// (winit requires its event loop there).
 pub fn launch(shared: Arc<GuiShared>) -> eframe::Result<()> {
-    let mut options = eframe::NativeOptions::default();
-    options.viewport = egui::ViewportBuilder::default()
-        .with_title("Ambilight — DX Light")
-        .with_inner_size([430.0, 560.0])
-        .with_min_inner_size([380.0, 460.0])
-        .with_resizable(true);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Ambilight — DX Light")
+            .with_inner_size([430.0, 560.0])
+            .with_min_inner_size([380.0, 460.0])
+            .with_resizable(true),
+        ..Default::default()
+    };
 
     eframe::run_native(
         "ambilight-rs",
         options,
-        Box::new(move |_cc| Ok(Box::new(GuiApp { shared: shared.clone() }))),
+        Box::new(move |_cc| {
+            Ok(Box::new(GuiApp {
+                shared: shared.clone(),
+            }))
+        }),
     )
 }
 

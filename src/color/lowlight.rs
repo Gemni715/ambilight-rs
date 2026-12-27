@@ -17,15 +17,13 @@
 //! recomputed from the PRE-saturation originals (`const f=l+u+p` uses the
 //! original l/u/p).  With the default `syncSaturation=0` the saturation step
 //! is the identity, so compressed outputs equal `parseInt(orig/(sum/255))`.
+//!
+//! The per-channel loops below mirror JS `for (k = 0; k < 3; k++)` bodies;
+//! clippy's `needless_range_loop` is intentionally disabled (fidelity port).
+#![allow(clippy::needless_range_loop)]
 
 pub const EXEMPT_IDS: &[&str] = &[
-    "000b00",
-    "00000100",
-    "00000101",
-    "00000102",
-    "00000103",
-    "00000104",
-    "00000105",
+    "000b00", "00000100", "00000101", "00000102", "00000103", "00000104", "00000105",
 ];
 
 fn is_exempt(id: &str) -> bool {
@@ -52,7 +50,11 @@ fn hsl_saturate(r0: i32, g0: i32, b0: i32, mult: f64, sync_saturation: i32) -> [
         p = 0.0;
     } else {
         let e = c - l;
-        p = if d > 0.5 { e / (2.0 - c - l) } else { e / (c + l) };
+        p = if d > 0.5 {
+            e / (2.0 - c - l)
+        } else {
+            e / (c + l)
+        };
         // switch(c) { case o: ... case s: ... case a: ... }
         if c == o {
             u = (s - a) / e + if s < a { 6.0 } else { 0.0 };
@@ -90,7 +92,11 @@ fn hsl_saturate(r0: i32, g0: i32, b0: i32, mult: f64, sync_saturation: i32) -> [
         s = d;
         a = d;
     } else {
-        let e = if d < 0.5 { d * (1.0 + p) } else { d + p - d * p };
+        let e = if d < 0.5 {
+            d * (1.0 + p)
+        } else {
+            d + p - d * p
+        };
         let t = 2.0 * d - e;
         o = f(t, e, u + 1.0 / 3.0);
         s = f(t, e, u);
@@ -165,9 +171,9 @@ fn all_black_per_group(mat: &[Vec<super::Color>]) -> Vec<bool> {
             group.iter().all(|c| match c {
                 super::Color::Rgb2 { red, green, blue } => *red == 0 && *green == 0 && *blue == 0,
                 super::Color::Black => true,
-                super::Color::RgbBoth { red, green, blue, .. } => {
-                    *red == 0 && *green == 0 && *blue == 0
-                }
+                super::Color::RgbBoth {
+                    red, green, blue, ..
+                } => *red == 0 && *green == 0 && *blue == 0,
                 _ => false,
             })
         })
@@ -216,12 +222,10 @@ pub fn remove_black_edges(cols: usize, rows: usize, colors: &[super::Color]) -> 
     let s = all_black_per_group(&n); // per-column, len = cols
 
     // Named rows/cols captured before mutation (JS consts a..m / g..P).
-    let row = |v: &[Vec<Color>], idx: usize| -> Vec<Color> {
-        v.get(idx).cloned().unwrap_or_default()
-    };
-    let col = |v: &[Vec<Color>], idx: usize| -> Vec<Color> {
-        v.get(idx).cloned().unwrap_or_default()
-    };
+    let row =
+        |v: &[Vec<Color>], idx: usize| -> Vec<Color> { v.get(idx).cloned().unwrap_or_default() };
+    let col =
+        |v: &[Vec<Color>], idx: usize| -> Vec<Color> { v.get(idx).cloned().unwrap_or_default() };
 
     if cols == 16 && rows == 9 {
         // o[0..2] o[6..8] black rows -> fold rows 3(p),4(d),5(f),7 into 0,1,2,3,5,6,7,8
@@ -262,7 +266,20 @@ pub fn remove_black_edges(cols: usize, rows: usize, colors: &[super::Color]) -> 
             return flatten(&i);
         }
         // s[0..6] + s[9..15] -> n[0..7]=E(n7), n[8..15]=_(n8)
-        if s[0] && s[1] && s[2] && s[3] && s[4] && s[5] && s[6] && s[9] && s[10] && s[11] && s[12] && s[13] && s[14] && s[15]
+        if s[0]
+            && s[1]
+            && s[2]
+            && s[3]
+            && s[4]
+            && s[5]
+            && s[6]
+            && s[9]
+            && s[10]
+            && s[11]
+            && s[12]
+            && s[13]
+            && s[14]
+            && s[15]
         {
             let big_e = col(&n, 7);
             let underscore = col(&n, 8);
@@ -275,7 +292,19 @@ pub fn remove_black_edges(cols: usize, rows: usize, colors: &[super::Color]) -> 
             return transpose(cols, rows, &n);
         }
         // s[0..5]+s[10..15] -> n[0..3]=x(n6), n[4..7]=E(n7), n[8..11]=_(n8), n[12..15]=S(n9)
-        if s[0] && s[1] && s[2] && s[3] && s[4] && s[5] && s[10] && s[11] && s[12] && s[13] && s[14] && s[15] {
+        if s[0]
+            && s[1]
+            && s[2]
+            && s[3]
+            && s[4]
+            && s[5]
+            && s[10]
+            && s[11]
+            && s[12]
+            && s[13]
+            && s[14]
+            && s[15]
+        {
             let x = col(&n, 6);
             let big_e = col(&n, 7);
             let underscore = col(&n, 8);
@@ -464,8 +493,8 @@ pub fn remove_black_edges(cols: usize, rows: usize, colors: &[super::Color]) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::Color;
+    use super::*;
 
     #[test]
     fn low_light_compresses() {
@@ -521,7 +550,11 @@ mod tests {
     #[test]
     fn remove_black_edges_no_change() {
         let colors = vec![
-            Color::Rgb2 { red: 255, green: 0, blue: 0 };
+            Color::Rgb2 {
+                red: 255,
+                green: 0,
+                blue: 0
+            };
             16 * 9
         ];
         let out = remove_black_edges(16, 9, &colors);
@@ -536,15 +569,40 @@ mod tests {
         // the `o[0]&&o[8]` branch instead.
         let mut colors = vec![Color::Black; 16 * 9];
         for row in [3usize, 4, 5] {
-            colors[row * 16] = Color::Rgb2 { red: 1, green: 2, blue: 3 };
+            colors[row * 16] = Color::Rgb2 {
+                red: 1,
+                green: 2,
+                blue: 3,
+            };
         }
         let out = remove_black_edges(16, 9, &colors);
         assert_eq!(out.len(), 16 * 9);
         // First branch: i[0]=i[1]=i[2]=p(i3); i[3]=i[5]=d(i4); i[6]=i[7]=i[8]=f(i5).
         // row 0 should now equal row 3
-        assert_eq!(out[0], Color::Rgb2 { red: 1, green: 2, blue: 3 });
-        assert_eq!(out[16], Color::Rgb2 { red: 1, green: 2, blue: 3 });
-        assert_eq!(out[32], Color::Rgb2 { red: 1, green: 2, blue: 3 });
+        assert_eq!(
+            out[0],
+            Color::Rgb2 {
+                red: 1,
+                green: 2,
+                blue: 3
+            }
+        );
+        assert_eq!(
+            out[16],
+            Color::Rgb2 {
+                red: 1,
+                green: 2,
+                blue: 3
+            }
+        );
+        assert_eq!(
+            out[32],
+            Color::Rgb2 {
+                red: 1,
+                green: 2,
+                blue: 3
+            }
+        );
         // row 3 == row 4 (both non-black marker)
         assert_eq!(out[48], out[64]);
     }
@@ -555,16 +613,45 @@ mod tests {
         let mut colors = vec![Color::Black; 16 * 9];
         // make col 7 non-black in every row, col 8 non-black too
         for row in 0..9usize {
-            colors[row * 16 + 7] = Color::Rgb2 { red: 7, green: 7, blue: 7 };
-            colors[row * 16 + 8] = Color::Rgb2 { red: 8, green: 8, blue: 8 };
+            colors[row * 16 + 7] = Color::Rgb2 {
+                red: 7,
+                green: 7,
+                blue: 7,
+            };
+            colors[row * 16 + 8] = Color::Rgb2 {
+                red: 8,
+                green: 8,
+                blue: 8,
+            };
         }
         let out = remove_black_edges(16, 9, &colors);
         assert_eq!(out.len(), 16 * 9);
         // after transpose, row 0 col 7 = E = col7 -> 7
-        assert_eq!(out[7], Color::Rgb2 { red: 7, green: 7, blue: 7 });
-        assert_eq!(out[0], Color::Rgb2 { red: 7, green: 7, blue: 7 });
+        assert_eq!(
+            out[7],
+            Color::Rgb2 {
+                red: 7,
+                green: 7,
+                blue: 7
+            }
+        );
+        assert_eq!(
+            out[0],
+            Color::Rgb2 {
+                red: 7,
+                green: 7,
+                blue: 7
+            }
+        );
         // col 8 -> _ = col8 -> 8
-        assert_eq!(out[8], Color::Rgb2 { red: 8, green: 8, blue: 8 });
+        assert_eq!(
+            out[8],
+            Color::Rgb2 {
+                red: 8,
+                green: 8,
+                blue: 8
+            }
+        );
     }
 
     #[test]
@@ -575,8 +662,16 @@ mod tests {
         // col 1..4 non-black -> s[0]&&s[1]&&s[4]&&s[5]? col1..4 non-black so
         // s[1],s[4] false. Make all black except col 2,3:
         for row in 0..5usize {
-            colors[row * 6 + 2] = Color::Rgb2 { red: 1, green: 0, blue: 0 };
-            colors[row * 6 + 3] = Color::Rgb2 { red: 0, green: 1, blue: 0 };
+            colors[row * 6 + 2] = Color::Rgb2 {
+                red: 1,
+                green: 0,
+                blue: 0,
+            };
+            colors[row * 6 + 3] = Color::Rgb2 {
+                red: 0,
+                green: 1,
+                blue: 0,
+            };
         }
         let out = remove_black_edges(6, 5, &colors);
         // No branch matches (s[0]&&s[1] false since col1 black? col1 IS black

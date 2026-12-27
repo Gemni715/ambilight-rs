@@ -167,15 +167,22 @@ impl SyncEngine {
         let display_ids: Vec<String> = entries.iter().map(|e| e.display_id.clone()).collect();
         let filt: Vec<&Monitor> = monitors
             .iter()
-            .filter(|m| display_ids.iter().any(|id| *id == m.display_id))
+            .filter(|m| display_ids.contains(&m.display_id))
             .collect();
+
+        // NEW (priority 4): per-frame memo of the full-frame RGB conversion.
+        // The faithful sampling path converts `z` (downsampled RGB bytes) to a
+        // `Vec<Color>` once per device; when several devices share the same
+        // monitor the conversion is identical, so we compute it once per
+        // display_id and borrow it.  The border path never touches this memo.
+        let mut color_memo: HashMap<String, Vec<Color>> = HashMap::new();
 
         // ---- HID / SERIAL loop ------------------------------------------------
         for a in hid_serial.iter() {
             // `l = d.find(e => e.id === a.id)` then `const {monitorSizes: u} = l`
             // (throws when the catalog has no entry for the id -> whole frame fails).
-            let cat = catalog::find(&a.id)
-                .ok_or_else(|| format!("catalog miss for id {}", a.id))?;
+            let cat =
+                catalog::find(&a.id).ok_or_else(|| format!("catalog miss for id {}", a.id))?;
             let monitor_sizes: Option<HashMap<String, MonitorSize>> = cat.monitor_sizes.clone();
 
             // `p = t.find(e => e.uuid === a.uuid)` then destructure (throws when
@@ -229,7 +236,9 @@ impl SyncEngine {
                 let devices = self.devices.lock().unwrap();
                 devices.iter().find(|d| d.path() == a.path).cloned()
             };
-            let Some(q) = q else { return Ok(()); };
+            let Some(q) = q else {
+                return Ok(());
+            };
 
             let version = q.version(); // `{version: G} = q`
 
@@ -268,18 +277,22 @@ impl SyncEngine {
                     self.store.border_strip,
                 )
             } else {
-                let b = frame_to_colors(z); // B (RGB triples)
+                // B (RGB triples) — memoised per display_id (see `color_memo`):
+                // devices sharing a monitor reuse the same conversion.
+                let b: &[Color] = color_memo
+                    .entry(u.display_id.clone())
+                    .or_insert_with(|| frame_to_colors(z));
                 if sync_area != 0 {
                     if s {
-                        center_avg_colors(&b, width, height, SAMPLING_RATE, cols, rows)
+                        center_avg_colors(b, width, height, SAMPLING_RATE, cols, rows)
                     } else {
-                        center_center_colors(&b, width, height, SAMPLING_RATE, cols, rows)
+                        center_center_colors(b, width, height, SAMPLING_RATE, cols, rows)
                     }
                 } else if s {
-                    around_avg_colors(&b, width, height, SAMPLING_RATE, cols, rows)
+                    around_avg_colors(b, width, height, SAMPLING_RATE, cols, rows)
                         .map_err(|_| "aroundAvg threw on undefined pixel")?
                 } else {
-                    around_center_colors(&b, width, height, SAMPLING_RATE, cols, rows)
+                    around_center_colors(b, width, height, SAMPLING_RATE, cols, rows)
                 }
             };
 
@@ -364,7 +377,9 @@ impl SyncEngine {
                 let devices = self.devices.lock().unwrap();
                 devices.iter().find(|d| d.path() == c.path).cloned()
             };
-            let Some(g) = g else { return Ok(()); };
+            let Some(g) = g else {
+                return Ok(());
+            };
 
             // `v = d ? n.find(displayId === d) : n.find(isPrimary)` — throws on miss.
             let v: &Monitor = if !display_id.is_empty() {
@@ -385,7 +400,11 @@ impl SyncEngine {
             let z = frame
                 .get(&v.display_id)
                 .ok_or_else(|| format!("no frame data for display {}", v.display_id))?;
-            let i_colors = frame_to_colors(z); // I
+            // I — memoised per display_id (see `color_memo`): BLE devices
+            // sharing a monitor reuse the same conversion.
+            let i_colors: &[Color] = color_memo
+                .entry(v.display_id.clone())
+                .or_insert_with(|| frame_to_colors(z));
 
             // `O = "light"` (hardcoded product type for getColsAndRows).
             let cr = get_cols_and_rows(&id, lamps_amount, &v.aspect, "light");
@@ -396,10 +415,10 @@ impl SyncEngine {
             // (Documented deviation: BLE keeps the faithful sampling — the
             // narrow-border sampler targets the HID/serial light path.)
             let t_colors: Vec<Color> = if s {
-                around_avg_colors(&i_colors, width, height, SAMPLING_RATE, cols, rows)
+                around_avg_colors(i_colors, width, height, SAMPLING_RATE, cols, rows)
                     .map_err(|_| "aroundAvg threw on undefined pixel")?
             } else {
-                center_center_colors(&i_colors, width, height, SAMPLING_RATE, cols, rows)
+                center_center_colors(i_colors, width, height, SAMPLING_RATE, cols, rows)
             };
 
             // NEW (priority 1): perceptual enhancement.  The BLE path has no
@@ -416,14 +435,20 @@ impl SyncEngine {
             let mut n_colors: Vec<Color> = Vec::new();
             if sync_mode == 1 && self.store.temporal_mode != TemporalMode::Off {
                 let smoothed = match self.store.temporal_mode {
-                    TemporalMode::Ring => ring_average(&mut self.ring_map, &uuid, enhanced_t.clone()),
+                    TemporalMode::Ring => {
+                        ring_average(&mut self.ring_map, &uuid, enhanced_t.clone())
+                    }
                     _ => self.smoother.smooth(&uuid, &enhanced_t),
                 };
                 n_colors = remove_black_edges(cols, rows, &smoothed);
             }
 
             // `C = N.length ? N : T`.
-            let c_colors: &[Color] = if !n_colors.is_empty() { &n_colors } else { &enhanced_t };
+            let c_colors: &[Color] = if !n_colors.is_empty() {
+                &n_colors
+            } else {
+                &enhanced_t
+            };
 
             // `if (await R(id, g, C, cols, rows), a) break;` — process ONE BLE
             // device, then break when a dongle entry exists.
@@ -613,7 +638,11 @@ fn k_mouse(dev: &DeviceObject, colors: &[Color]) -> Result<(), String> {
         0,
     );
     let r = g.avg_screen_color().map_err(|_| "avgScreenColor threw")?;
-    dev.custom_single_color(r.red().unwrap_or(0), r.green().unwrap_or(0), r.blue().unwrap_or(0));
+    dev.custom_single_color(
+        r.red().unwrap_or(0),
+        r.green().unwrap_or(0),
+        r.blue().unwrap_or(0),
+    );
     Ok(())
 }
 
@@ -698,7 +727,11 @@ impl SyncRunner {
             if !self.breaking.load(Ordering::Relaxed) {
                 let entries = self.entries.lock().unwrap().clone();
                 let monitors = self.monitors.lock().unwrap().clone();
-                if let Err(e) = self.engine.process_frame(&entries, &latest, &monitors).await {
+                if let Err(e) = self
+                    .engine
+                    .process_frame(&entries, &latest, &monitors)
+                    .await
+                {
                     // Per-frame catch (documented deviation: the original lets the
                     // unhandled rejection crash the frame).
                     warn!(error = %e, "sync frame processing error");
@@ -747,5 +780,162 @@ mod tests {
         let monitors: Vec<Monitor> = Vec::new();
         let r = engine.process_frame(&[], &frame, &monitors).await;
         assert!(r.is_ok());
+    }
+
+    /// Two HID lights sharing ONE monitor must receive identical sampled
+    /// colors: the per-frame `color_memo` (keyed by displayId) converts the
+    /// frame bytes once and every device on that display borrows the same
+    /// `Vec<Color>`.  Observable through the ring map (temporal_mode = Ring):
+    /// each device's ring receives its own enhanced frame; with identical
+    /// inputs the two rings must be equal.
+    #[tokio::test]
+    async fn process_frame_shared_display_memo_is_consistent() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let state = crate::transport::SharedState::new(tx);
+        let packet_id = crate::protocol::new_shared_packet_id();
+
+        let h1 = crate::device::HidDevice::new(state.clone(), packet_id.clone());
+        *h1.version.lock().unwrap() = "1.9.4".to_string();
+        let dev1 = DeviceObject::Hid(h1);
+        dev1.set_path("/dev/fake-a");
+
+        let h2 = crate::device::HidDevice::new(state, packet_id);
+        *h2.version.lock().unwrap() = "1.9.4".to_string();
+        let dev2 = DeviceObject::Hid(h2);
+        dev2.set_path("/dev/fake-b");
+
+        let mut e1 = crate::device::default_device();
+        e1.id = "000603".to_string();
+        e1.uuid = "uuid-a".to_string();
+        e1.r#type = "hid".to_string();
+        e1.product_type = "light".to_string();
+        e1.display_id = "DP-1".to_string();
+        e1.path = "/dev/fake-a".to_string();
+        e1.lamps_amount = 54; // >= 2*(16+9) -> cols=16, rows=9
+        e1.sync_mode = 1; // ring smoothing ON (observable state)
+        e1.is_sync_screen = true;
+        let mut e2 = e1.clone();
+        e2.uuid = "uuid-b".to_string();
+        e2.path = "/dev/fake-b".to_string();
+
+        // 160x90 monitor -> downsampled grid 16x9 = 144 cells (432 bytes).
+        let monitor = Monitor {
+            display_id: "DP-1".to_string(),
+            is_primary: true,
+            width: 160,
+            height: 90,
+            width_mm: 344,
+            height_mm: 193,
+            aspect: crate::color::grid::MonitorAspect {
+                aspect_width: 160.0,
+                aspect_height: 90.0,
+            },
+            node_id: 0,
+        };
+        let mut z: Vec<u8> = Vec::with_capacity(432);
+        for i in 0..144usize {
+            z.push((i as u8).wrapping_mul(3));
+            z.push((i as u8).wrapping_mul(7));
+            z.push((i as u8).wrapping_mul(11));
+        }
+        let frame: Frame = HashMap::from([("DP-1".to_string(), z)]);
+
+        let store = Store {
+            sync_color: 0,
+            enhance_enabled: false,
+            sampling_border: false, // faithful path -> exercises the memo
+            temporal_mode: TemporalMode::Ring,
+            ..Store::default()
+        };
+
+        let mut engine = SyncEngine::new(
+            Arc::new(Mutex::new(vec![Arc::new(dev1), Arc::new(dev2)])),
+            store,
+        );
+        let r = engine.process_frame(&[e1, e2], &frame, &[monitor]).await;
+        assert!(r.is_ok());
+
+        let ring_a = engine.ring_map.get("uuid-a").expect("ring a");
+        let ring_b = engine.ring_map.get("uuid-b").expect("ring b");
+        assert_eq!(ring_a.len(), 1);
+        assert_eq!(ring_b.len(), 1);
+        assert_eq!(ring_a[0], ring_b[0], "same display -> same converted frame");
+        assert!(!ring_a[0].is_empty());
+    }
+
+    /// The memo is keyed by displayId: devices on DIFFERENT monitors must not
+    /// share conversions.  Red frame on DP-1 vs blue frame on DP-2 -> the
+    /// sampled (ring) colors must differ.
+    #[tokio::test]
+    async fn process_frame_distinct_displays_do_not_share_memo() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let state = crate::transport::SharedState::new(tx);
+        let packet_id = crate::protocol::new_shared_packet_id();
+
+        let h1 = crate::device::HidDevice::new(state.clone(), packet_id.clone());
+        *h1.version.lock().unwrap() = "1.9.4".to_string();
+        let dev1 = DeviceObject::Hid(h1);
+        dev1.set_path("/dev/fake-a");
+
+        let h2 = crate::device::HidDevice::new(state, packet_id);
+        *h2.version.lock().unwrap() = "1.9.4".to_string();
+        let dev2 = DeviceObject::Hid(h2);
+        dev2.set_path("/dev/fake-b");
+
+        let mut e1 = crate::device::default_device();
+        e1.id = "000603".to_string();
+        e1.uuid = "uuid-a".to_string();
+        e1.r#type = "hid".to_string();
+        e1.product_type = "light".to_string();
+        e1.display_id = "DP-1".to_string();
+        e1.path = "/dev/fake-a".to_string();
+        e1.lamps_amount = 54;
+        e1.sync_mode = 1;
+        e1.is_sync_screen = true;
+        let mut e2 = e1.clone();
+        e2.uuid = "uuid-b".to_string();
+        e2.display_id = "DP-2".to_string();
+        e2.path = "/dev/fake-b".to_string();
+
+        let mk = |display_id: &str, primary: bool| Monitor {
+            display_id: display_id.to_string(),
+            is_primary: primary,
+            width: 160,
+            height: 90,
+            width_mm: 344,
+            height_mm: 193,
+            aspect: crate::color::grid::MonitorAspect {
+                aspect_width: 160.0,
+                aspect_height: 90.0,
+            },
+            node_id: 0,
+        };
+        let monitors = vec![mk("DP-1", true), mk("DP-2", false)];
+
+        let red: Vec<u8> = (0..144).flat_map(|_| [255u8, 0, 0]).collect();
+        let blue: Vec<u8> = (0..144).flat_map(|_| [0u8, 0, 255]).collect();
+        let frame: Frame = HashMap::from([("DP-1".to_string(), red), ("DP-2".to_string(), blue)]);
+
+        let store = Store {
+            sync_color: 0,
+            enhance_enabled: false,
+            sampling_border: false,
+            temporal_mode: TemporalMode::Ring,
+            ..Store::default()
+        };
+
+        let mut engine = SyncEngine::new(
+            Arc::new(Mutex::new(vec![Arc::new(dev1), Arc::new(dev2)])),
+            store,
+        );
+        let r = engine.process_frame(&[e1, e2], &frame, &monitors).await;
+        assert!(r.is_ok());
+
+        let ring_a = engine.ring_map.get("uuid-a").expect("ring a");
+        let ring_b = engine.ring_map.get("uuid-b").expect("ring b");
+        assert_ne!(
+            ring_a[0], ring_b[0],
+            "different displays -> different converted frames"
+        );
     }
 }

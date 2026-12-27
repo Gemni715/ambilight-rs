@@ -81,7 +81,7 @@ pub fn checksum(bytes: &[u8]) -> u8 {
 /// JS `writeUInt8` semantics.  Returns Err when the value is out of range
 /// (negative or > 255) OR the offset is out of range (Node throws
 /// `ERR_OUT_OF_RANGE` for both); NaN maps to 0; decimals truncate toward zero.
-pub fn js_write_u8(bytes: &mut Vec<u8>, idx: usize, v: f64) -> Result<(), String> {
+pub fn js_write_u8(bytes: &mut [u8], idx: usize, v: f64) -> Result<(), String> {
     if !v.is_nan() && (v < 0.0 || v > 255.0) {
         return Err(format!("writeUInt8: value out of range: {v}"));
     }
@@ -98,7 +98,7 @@ pub fn js_write_u8(bytes: &mut Vec<u8>, idx: usize, v: f64) -> Result<(), String
 }
 
 /// JS `writeUInt16BE` semantics (big endian).
-pub fn js_write_u16be(bytes: &mut Vec<u8>, idx: usize, v: f64) -> Result<(), String> {
+pub fn js_write_u16be(bytes: &mut [u8], idx: usize, v: f64) -> Result<(), String> {
     if !v.is_nan() && (v < 0.0 || v > 65535.0) {
         return Err(format!("writeUInt16BE: value out of range: {v}"));
     }
@@ -116,7 +116,7 @@ pub fn js_write_u16be(bytes: &mut Vec<u8>, idx: usize, v: f64) -> Result<(), Str
 }
 
 /// JS `writeUInt16LE` semantics (little endian).
-pub fn js_write_u16le(bytes: &mut Vec<u8>, idx: usize, v: f64) -> Result<(), String> {
+pub fn js_write_u16le(bytes: &mut [u8], idx: usize, v: f64) -> Result<(), String> {
     if !v.is_nan() && (v < 0.0 || v > 65535.0) {
         return Err(format!("writeUInt16LE: value out of range: {v}"));
     }
@@ -136,7 +136,7 @@ pub fn js_write_u16le(bytes: &mut Vec<u8>, idx: usize, v: f64) -> Result<(), Str
 /// Write an "RB" header (the JS code writes `this.header[0]` which is the
 /// single character "R" at offset 0 — actually `write("RB", 0, 2)` writes both
 /// characters; the header array holds one string "RB").
-pub fn write_rb(bytes: &mut Vec<u8>) {
+pub fn write_rb(bytes: &mut [u8]) {
     bytes[0] = b'R';
     bytes[1] = b'B';
 }

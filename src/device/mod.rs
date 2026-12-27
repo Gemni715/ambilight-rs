@@ -5,7 +5,7 @@
 //!  * module 73914  ble device   (BLE over hidraw RB base)
 //!  * module 57069  dongle device (USB dongle over hidraw RB base)
 //!  * module 10994  device utils (checkDeviceType, bleLocationConvert,
-//!                  bleWireMapConvert, isInValidUUID)
+//!    bleWireMapConvert, isInValidUUID)
 //!  * module 51800  VID/PID constants + INDICES_TO_REMOVE
 //!
 //! The sync engine consumes two parallel structures (matching the original):
@@ -519,8 +519,7 @@ pub fn join_decimal(bytes: &[u8]) -> String {
 /// `undefined`, and JS `Array.join` renders undefined/null as the EMPTY
 /// string (not "0").  E.g. `[undefined,4,4].join(".")` -> ".4.4".
 pub fn join_decimal_opt(bytes: &[u8], idxs: &[usize]) -> String {
-    idxs
-        .iter()
+    idxs.iter()
         .map(|i| match bytes.get(*i) {
             Some(b) => b.to_string(),
             None => String::new(),

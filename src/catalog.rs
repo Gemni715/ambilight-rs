@@ -31,9 +31,7 @@ pub struct CatalogEntry {
 
 fn catalog() -> &'static [CatalogEntry] {
     static C: OnceLock<Vec<CatalogEntry>> = OnceLock::new();
-    C.get_or_init(|| {
-        serde_json::from_str(CATALOG_JSON).expect("catalog.json must be valid JSON")
-    })
+    C.get_or_init(|| serde_json::from_str(CATALOG_JSON).expect("catalog.json must be valid JSON"))
 }
 
 /// `d.find((e) => e.id === id)` — module 90337 catalog lookup.

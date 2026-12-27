@@ -110,9 +110,8 @@ impl HidRbTransport {
                 if r == 0 {
                     continue;
                 }
-                let n = unsafe {
-                    libc::read(fdv, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
-                };
+                let n =
+                    unsafe { libc::read(fdv, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
                 if n <= 0 {
                     break;
                 }
@@ -223,6 +222,7 @@ impl HidRbTransport {
         }
 
         let list = self.state.data_list.lock().unwrap();
+        // NOTE: faithful to the JS `find` (no removal from dataList).
         for item in list.iter() {
             if item.len() < 4 {
                 // readUInt8(3) throws inside find -> catch -> 50 zeros
@@ -256,8 +256,8 @@ impl HidRbTransport {
                     return;
                 }
             }
-        } else if write_fd(fdv, &prefixed(req)).is_err() {
-            return;
+        } else {
+            let _ = write_fd(fdv, &prefixed(req));
         }
     }
 

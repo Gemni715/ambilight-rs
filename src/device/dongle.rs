@@ -20,8 +20,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use tokio::time::sleep;
 use std::time::Duration;
+use tokio::time::sleep;
 
 use crate::protocol::rb::RbProtocol;
 use crate::protocol::SharedPacketId;
@@ -152,9 +152,11 @@ impl DongleDevice {
     /// writeWithoutResponse NOT awaited.
     pub fn set_section_led(&self, e: &[i32]) {
         let mac = self.mac.lock().unwrap().clone();
-        let t = if e.len() > 3 { *e.get(1).unwrap_or(&0) } else { *e.get(0).unwrap_or(&0) };
-        let r = if e.len() > 3 { *e.get(2).unwrap_or(&0) } else { *e.get(1).unwrap_or(&0) };
-        let n = if e.len() > 3 { *e.get(3).unwrap_or(&0) } else { *e.get(2).unwrap_or(&0) };
+        let (t, r, n) = if e.len() > 3 {
+            (e[1], e[2], e[3])
+        } else {
+            (e[0], e[1], e[2])
+        };
         if let Ok(req) = self.protocol.set_section_led(&mac, t, r, n) {
             self.transport.issue(&req);
         }

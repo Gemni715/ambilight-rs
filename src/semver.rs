@@ -163,11 +163,7 @@ pub fn compare(e: &str, t: &str, op: &str) -> Result<bool, String> {
         "<=" => &[-1, 0],
         "<" => &[-1],
         "!=" => &[-1, 1],
-        _ => {
-            return Err(format!(
-                "Invalid operator, expected one of >|>=|=|<=|<|!="
-            ))
-        }
+        _ => return Err("Invalid operator, expected one of >|>=|=|<=|<|!=".to_string()),
     };
     let z = compare_versions(e, t)?;
     Ok(allowed.contains(&z))

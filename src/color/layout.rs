@@ -13,10 +13,15 @@
 //!  * the `t <= r` off-by-one guard in the right/left leftover loops;
 //!  * `Array(R)` with a possibly-negative / NaN count (modelled as empty).
 //!
-//! Only the SEGMENT COUNTS produced by the 2-D index arrays reach the output
+//! only the SEGMENT COUNTS produced by the 2-D index arrays reach the output
 //! (`arrayChildCount`), plus the colours from `backSideColors` /
 //! `otherSideColors`; the index values themselves are not emitted.  They are
 //! still computed faithfully so the counts are exact.
+//!
+//! The index-distribution loops below mirror JS `for (e = 0; e < m; e++)`
+//! index-by-index bodies; clippy's `needless_range_loop` is intentionally
+//! disabled for this file (fidelity port — do not "optimize" the loops).
+#![allow(clippy::needless_range_loop)]
 
 use std::collections::HashMap;
 
@@ -131,18 +136,14 @@ impl Layout {
     /// length or `1` when empty.  We only need the counts.
     fn array_child_count(arr: &[Vec<i64>]) -> Vec<i64> {
         arr.iter()
-            .map(|v| {
-                if v.is_empty() {
-                    1
-                } else {
-                    v.len() as i64
-                }
-            })
+            .map(|v| if v.is_empty() { 1 } else { v.len() as i64 })
             .collect()
     }
 
     fn all_close_to_black(&self, indexes: &[i64], threshold: i32) -> bool {
-        indexes.iter().all(|&idx| is_close_to_black(self.get_pixel(idx), threshold))
+        indexes
+            .iter()
+            .all(|&idx| is_close_to_black(self.get_pixel(idx), threshold))
     }
 
     /// `avgScreenColor()` — average of pixels whose `red+green+blue > 20`.
@@ -754,7 +755,11 @@ impl Layout {
             }
             let color = c[t];
             let adjusted = ajust_color_order(color, &wire_map);
-            let threshold = if location == 7 { 5 } else { self.threshold_tint };
+            let threshold = if location == 7 {
+                5
+            } else {
+                self.threshold_tint
+            };
             let blacked = convert_to_black(adjusted, threshold);
             let mut rgb = [
                 blacked.r().unwrap_or(0),
@@ -837,8 +842,8 @@ fn js_parse_int(x: f64) -> i64 {
     }
 }
 
-/// Reverse a `Vec<i64>` in place (helper to mirror `arr.reverse()`).
-fn i_sel_iter_reverse(v: &mut Vec<i64>) {
+/// Reverse in place (helper to mirror `arr.reverse()`).
+fn i_sel_iter_reverse(v: &mut [i64]) {
     v.reverse();
 }
 
@@ -847,7 +852,7 @@ trait CeilDivTwo {
 }
 impl CeilDivTwo for usize {
     fn ceil_div_two(self) -> usize {
-        (self + 1) / 2
+        self.div_ceil(2)
     }
 }
 
@@ -857,7 +862,11 @@ mod tests {
 
     fn sample_grid(cols: usize, rows: usize) -> Vec<Color> {
         (0..cols * rows)
-            .map(|i| Color::Rgb2 { red: (i as i32) % 256, green: 0, blue: 0 })
+            .map(|i| Color::Rgb2 {
+                red: (i as i32) % 256,
+                green: 0,
+                blue: 0,
+            })
             .collect()
     }
 
@@ -868,7 +877,10 @@ mod tests {
             1,
             100,
             "RGB".into(),
-            Some(BackSideMonitor { width_mm: 54.0, height_mm: 31.0 }),
+            Some(BackSideMonitor {
+                width_mm: 54.0,
+                height_mm: 31.0,
+            }),
             0,
             3,
             None,
@@ -884,31 +896,45 @@ mod tests {
     #[test]
     fn avg_screen_color_basic() {
         let colors = vec![
-            Color::Rgb2 { red: 30, green: 0, blue: 0 },
-            Color::Rgb2 { red: 0, green: 0, blue: 0 }, // skipped (sum 0)
+            Color::Rgb2 {
+                red: 30,
+                green: 0,
+                blue: 0,
+            },
+            Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0,
+            }, // skipped (sum 0)
         ];
-        let l = Layout::new(
-            colors,
-            1,
-            10,
-            "RGB".into(),
-            None,
-            0,
-            3,
-            None,
-            24,
-            2,
-            1,
-        );
+        let l = Layout::new(colors, 1, 10, "RGB".into(), None, 0, 3, None, 24, 2, 1);
         // only first pixel counts: avg = 30
-        assert_eq!(l.avg_screen_color().unwrap(), Color::Rgb2 { red: 30, green: 0, blue: 0 });
+        assert_eq!(
+            l.avg_screen_color().unwrap(),
+            Color::Rgb2 {
+                red: 30,
+                green: 0,
+                blue: 0
+            }
+        );
     }
 
     #[test]
     fn avg_screen_color_empty_is_zero() {
-        let colors = vec![Color::Rgb2 { red: 5, green: 5, blue: 5 }]; // sum 15 <= 20 skipped
+        let colors = vec![Color::Rgb2 {
+            red: 5,
+            green: 5,
+            blue: 5,
+        }]; // sum 15 <= 20 skipped
         let l = Layout::new(colors, 1, 10, "RGB".into(), None, 0, 3, None, 24, 1, 1);
-        assert_eq!(l.avg_screen_color().unwrap(), Color::Rgb2 { red: 0, green: 0, blue: 0 });
+        assert_eq!(
+            l.avg_screen_color().unwrap(),
+            Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0
+            }
+        );
     }
 
     #[test]
@@ -919,7 +945,10 @@ mod tests {
             1,
             50,
             "RGB".into(),
-            Some(BackSideMonitor { width_mm: 54.0, height_mm: 31.0 }),
+            Some(BackSideMonitor {
+                width_mm: 54.0,
+                height_mm: 31.0,
+            }),
             0,
             3,
             None,

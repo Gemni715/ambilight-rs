@@ -5,9 +5,7 @@
 //! Run:  cargo run --example probe_portal
 use std::fs;
 
-use ashpd::desktop::{
-    screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType},
-};
+use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 
 fn sysfs_connectors() {
     // Enumerate /sys/class/drm/card*-*/ and print connector name + EDID size.
@@ -34,10 +32,7 @@ fn sysfs_connectors() {
             info = format!("w_cm={} h_cm={}", w_cm, h_cm);
             // digital separation / pixel dimensions from detailed timing if present
         }
-        println!(
-            "connector {:20} enabled={:<5} {}",
-            name, enabled, info
-        );
+        println!("connector {:20} enabled={:<5} {}", name, enabled, info);
     }
 }
 

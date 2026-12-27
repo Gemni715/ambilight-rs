@@ -250,11 +250,7 @@ fn synthesize_monitors(streams: &[ashpd::desktop::screencast::Stream]) -> Vec<Mo
         .filter(|(_, p)| **p == Some((0, 0)))
         .map(|(i, _)| i)
         .collect();
-    let primary_idx = if zero_pos.len() == 1 {
-        zero_pos[0]
-    } else {
-        0
-    };
+    let primary_idx = if zero_pos.len() == 1 { zero_pos[0] } else { 0 };
     if let Some(m) = monitors.get_mut(primary_idx) {
         m.is_primary = true;
     }
@@ -295,6 +291,7 @@ struct StreamUserData {
 /// stride in bytes; `w`/`h` are the frame dimensions.  Out-of-range reads yield
 /// 0 so a corrupted chunk can never panic the RT thread.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn read_pixel(
     mem: &[u8],
     fmt: spa::param::video::VideoFormat,
@@ -306,9 +303,7 @@ fn read_pixel(
     iy: usize,
 ) -> (u8, u8, u8) {
     use spa::param::video::VideoFormat as V;
-    let g = |i: usize| -> u8 {
-        mem.get(i).copied().unwrap_or(0)
-    };
+    let g = |i: usize| -> u8 { mem.get(i).copied().unwrap_or(0) };
 
     if fmt == V::RGB {
         let b = base + iy * stride + ix * 3;
@@ -438,8 +433,9 @@ fn run_pipewire(
                 let size = user.format.size();
                 if size.width > 0 && size.height > 0 {
                     let mut monitors = user.monitors.lock().unwrap();
-                    if let Some(m) =
-                        monitors.iter_mut().find(|m| m.display_id == user.display_id)
+                    if let Some(m) = monitors
+                        .iter_mut()
+                        .find(|m| m.display_id == user.display_id)
                     {
                         m.width = size.width as i32;
                         m.height = size.height as i32;
@@ -451,11 +447,15 @@ fn run_pipewire(
                 }
             })
             .process(|stream, user| {
-                let Some(mut buffer) = stream.dequeue_buffer() else { return };
+                let Some(mut buffer) = stream.dequeue_buffer() else {
+                    return;
+                };
                 {
                     let st = user.state.lock().unwrap();
-                    let n =
-                        st.buffers.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    let n = st
+                        .buffers
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        + 1;
                     if n <= 3 || n % 200 == 0 {
                         info!(
                             display_id = %user.display_id,
@@ -480,7 +480,7 @@ fn run_pipewire(
                     )
                 };
                 let Some(mem) = data.data() else { return };
-                if stride <= 0 || size == 0 {
+                if stride == 0 || size == 0 {
                     return;
                 }
 
@@ -522,7 +522,10 @@ fn run_pipewire(
                 };
                 if due {
                     st.last_emit = Some(Instant::now());
-                    let n = st.emitted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    let n = st
+                        .emitted
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        + 1;
                     let snapshot = st.latest.clone();
                     drop(st);
                     if n == 1 || n % 200 == 0 {
@@ -572,7 +575,10 @@ fn run_pipewire(
                     width: 320,
                     height: 240
                 },
-                spa::utils::Rectangle { width: 1, height: 1 },
+                spa::utils::Rectangle {
+                    width: 1,
+                    height: 1
+                },
                 spa::utils::Rectangle {
                     width: 8192,
                     height: 8192
@@ -641,16 +647,20 @@ pub struct CaptureSession {
 /// not user configuration, so it lives apart from `config.toml`.
 fn restore_token_path() -> Option<std::path::PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_STATE_HOME") {
-        return Some(std::path::Path::new(&xdg)
-            .join("ambilight-rs")
-            .join("restore-token"));
+        return Some(
+            std::path::Path::new(&xdg)
+                .join("ambilight-rs")
+                .join("restore-token"),
+        );
     }
     if let Ok(home) = std::env::var("HOME") {
-        return Some(std::path::Path::new(&home)
-            .join(".local")
-            .join("state")
-            .join("ambilight-rs")
-            .join("restore-token"));
+        return Some(
+            std::path::Path::new(&home)
+                .join(".local")
+                .join("state")
+                .join("ambilight-rs")
+                .join("restore-token"),
+        );
     }
     None
 }
@@ -743,8 +753,7 @@ pub async fn start(final_sync_speed_ms: i64) -> Result<CaptureSession> {
         }
     }
 
-    let streams: Vec<ashpd::desktop::screencast::Stream> =
-        response.streams().iter().cloned().collect();
+    let streams: Vec<ashpd::desktop::screencast::Stream> = response.streams().to_vec();
 
     if streams.is_empty() {
         warn!("portal returned no monitor streams; ambilight will be idle");
@@ -836,8 +845,7 @@ pub async fn list_monitors() -> Result<Vec<Monitor>> {
         .response()
         .context("start response")?;
 
-    let streams: Vec<ashpd::desktop::screencast::Stream> =
-        response.streams().iter().cloned().collect();
+    let streams: Vec<ashpd::desktop::screencast::Stream> = response.streams().to_vec();
     Ok(synthesize_monitors(&streams))
 }
 

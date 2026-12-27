@@ -1,10 +1,10 @@
 //! Transport layer — faithful ports of the three base classes:
 //!
 //!  * module 5786   hid base      (LIGHT / keyboard / mouse over hidraw;
-//!                                  frames start with "RB" or "SC")
+//!    frames start with "RB" or "SC")
 //!  * module 5503   serial base   (CDC serial; frames start with "RB" ONLY)
 //!  * module 55883  hid RB base   (BLE / dongle over hidraw; "RB" frames with
-//!                                  partial-read merge into the last element)
+//!    partial-read merge into the last element)
 //!
 //! Common contract (confirmed against Linux kernel `hidraw.c` and the JS
 //! node-hid wrappers):
@@ -29,6 +29,9 @@ use tokio::sync::mpsc;
 
 /// `this.delay = 200` in all three base classes.
 pub const DELAY_MS: u64 = 200;
+
+/// Maximum retained `dataList` entries (stability cap — see `push_data`).
+pub const MAX_DATA_LIST: usize = 512;
 
 /// `Buffer.alloc(50, 4)` — the default response value.
 pub fn default_value() -> Vec<u8> {
@@ -85,8 +88,17 @@ impl SharedState {
         })
     }
 
+    /// Stability cap (documented deviation): the original `dataList` grows
+    /// unbounded — a multi-day session accumulates every received frame.
+    /// `find` only ever matches the packet-id byte of a recent response, so
+    /// dropping the oldest entries is behaviourally invisible.
     pub fn push_data(&self, frame: &[u8]) {
-        self.data_list.lock().unwrap().push(frame.to_vec());
+        let mut list = self.data_list.lock().unwrap();
+        if list.len() >= MAX_DATA_LIST {
+            let excess = list.len() - MAX_DATA_LIST + 1;
+            list.drain(..excess);
+        }
+        list.push(frame.to_vec());
     }
 
     pub fn clear_data(&self) {
@@ -134,18 +146,29 @@ pub fn chunks(data: &[u8], size: usize) -> Vec<&[u8]> {
 /// Raw `libc::write` to an fd; returns Err on failure (the JS wrappers swallow
 /// write errors into their catch branches).
 pub fn write_fd(fd: i32, buf: &[u8]) -> Result<(), String> {
-    let n = unsafe {
-        libc::write(
-            fd,
-            buf.as_ptr() as *const libc::c_void,
-            buf.len(),
-        )
-    };
-    if n < 0 {
-        Err(format!("write: {}", std::io::Error::last_os_error()))
-    } else {
-        Ok(())
+    // Robustness (documented deviation): loop over short writes and retry on
+    // EINTR.  hidraw writes of <= 65 bytes are atomic in practice, so this is
+    // invisible in normal operation but strictly safer (the single-write port
+    // would drop the tail of a short write and surface EINTR as an error).
+    let mut off = 0usize;
+    while off < buf.len() {
+        let n = unsafe {
+            libc::write(
+                fd,
+                buf.as_ptr().add(off) as *const libc::c_void,
+                buf.len() - off,
+            )
+        };
+        if n < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(format!("write: {}", e));
+        }
+        off += n as usize;
     }
+    Ok(())
 }
 
 /// 5786/55883 data handler: `"RB"` or `"SC"` header check + `readUInt8(4)`

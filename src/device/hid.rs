@@ -10,25 +10,27 @@
 //! `product_id`; the port models it as `Option<u16>` set by `connect`.
 //!
 //! `getDeviceFullInfo` branches:
+//!
 //!  * keyboard / mouse (productId === KEYBOARD_PID || MOUSE_PID):
-//!      uuid  = (getDeviceUUID response).slice(5,55).hex
-//!      id    = verify(uuidBytes, activationBytes)
-//!                ? (getActivationCode response).slice(5,11).hex
-//!                : Buffer.alloc(3,4).hex        // "040404"
-//!      version = "9.9.9", lampsAmount = 0, displaySize = 0.
+//!    uuid  = (getDeviceUUID response).slice(5,55).hex
+//!    id    = verify(uuidBytes, activationBytes)
+//!    ? (getActivationCode response).slice(5,11).hex
+//!    : Buffer.alloc(3,4).hex        // "040404"
+//!    version = "9.9.9", lampsAmount = 0, displaySize = 0.
+//!
 //!  * light:
-//!      write(getDeviceFullInfo) ->
-//!        id          = resp.slice(5,8).hex
-//!        version     = [resp[21],resp[22],resp[23]].join(".")
-//!        uuid        = resp.slice(12,20).hex
-//!        displaySize = resp[8]
-//!        lampsAmount = resp[11]
-//!      then sleep(80) + write(setOpenUrl(0))   (awaisted, result kept).
+//!    write(getDeviceFullInfo) ->
+//!    id          = resp.slice(5,8).hex
+//!    version     = [resp[21],resp[22],resp[23]].join(".")
+//!    uuid        = resp.slice(12,20).hex
+//!    displaySize = resp[8]
+//!    lampsAmount = resp[11]
+//!    then sleep(80) + write(setOpenUrl(0))   (awaisted, result kept).
 
 use std::sync::{Arc, Mutex};
 
-use tokio::time::sleep;
 use std::time::Duration;
+use tokio::time::sleep;
 
 use crate::color::Color;
 use crate::protocol::kb::KbProtocol;
@@ -36,9 +38,7 @@ use crate::protocol::usb::UsbProtocol;
 use crate::protocol::SharedPacketId;
 use crate::transport::hid::HidTransport;
 
-use super::{
-    byte_at, join_decimal, to_hex, FullInfo, KEYBOARD_PID, MOUSE_PID,
-};
+use super::{byte_at, join_decimal, to_hex, FullInfo, KEYBOARD_PID, MOUSE_PID};
 
 pub struct HidDevice {
     /// 5786 transport.  Replaceable: `connect` re-opens it; a failed open
@@ -195,7 +195,10 @@ impl HidDevice {
             let t = *e.get(1).unwrap_or(&0);
             let r = *e.get(2).unwrap_or(&0);
             let n = *e.get(3).unwrap_or(&0);
-            let req = self.kb_protocol.set_static_color(t, r, n).unwrap_or_default();
+            let req = self
+                .kb_protocol
+                .set_static_color(t, r, n)
+                .unwrap_or_default();
             self.transport.write_without_response(&req).await
         } else {
             let req = self.protocol.set_section_led(e).unwrap_or_default();
@@ -243,7 +246,10 @@ impl HidDevice {
     /// readUInt8(5).
     pub async fn turn_off_light(&self) -> u8 {
         if self.is_kb_or_mouse() {
-            let req = self.kb_protocol.set_static_color(0, 0, 0).unwrap_or_default();
+            let req = self
+                .kb_protocol
+                .set_static_color(0, 0, 0)
+                .unwrap_or_default();
             let resp = self.transport.write_without_response(&req).await;
             return byte_at(&resp, 5);
         }

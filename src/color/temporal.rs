@@ -77,21 +77,23 @@ impl AdaptiveSmoother {
                 continue;
             };
 
-            let p = prev
-                .and_then(|p| p.get(i))
-                .and_then(|&p| match p {
-                    Color::Rgb2 { red, green, blue } => Some((red, green, blue)),
-                    Color::Rgb { r, g, b } => Some((r, g, b)),
-                    Color::RgbBoth { r, g, b, .. } => Some((r, g, b)),
-                    Color::Black => Some((0, 0, 0)),
-                    Color::Undefined => None,
-                });
+            let p = prev.and_then(|p| p.get(i)).and_then(|&p| match p {
+                Color::Rgb2 { red, green, blue } => Some((red, green, blue)),
+                Color::Rgb { r, g, b } => Some((r, g, b)),
+                Color::RgbBoth { r, g, b, .. } => Some((r, g, b)),
+                Color::Black => Some((0, 0, 0)),
+                Color::Undefined => None,
+            });
 
             let (pr, pg, pb) = match p {
                 Some(v) => v,
                 // First frame for this device: pass through.
                 None => {
-                    out.push(Color::Rgb2 { red: cr, green: cg, blue: cb });
+                    out.push(Color::Rgb2 {
+                        red: cr,
+                        green: cg,
+                        blue: cb,
+                    });
                     continue;
                 }
             };
@@ -121,7 +123,11 @@ mod tests {
     use super::*;
 
     fn rgb(r: i32, g: i32, b: i32) -> Color {
-        Color::Rgb2 { red: r, green: g, blue: b }
+        Color::Rgb2 {
+            red: r,
+            green: g,
+            blue: b,
+        }
     }
 
     #[test]

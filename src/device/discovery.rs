@@ -6,16 +6,16 @@
 //! Filters (EXACT ports):
 //!
 //!  * 5786 hid list:
-//!      (pid==LIGHT && vid==LIGHT_VID && interface==0 && manufacturer=="ROBOBLOQ")
-//!      || (pid==KEYBOARD && vid==KEYBOARD_VID && interface==2)
-//!      || (pid==MOUSE && vid==MOUSE_VID && interface==2)
+//!    (pid==LIGHT && vid==LIGHT_VID && interface==0 && manufacturer=="ROBOBLOQ")
+//!    || (pid==KEYBOARD && vid==KEYBOARD_VID && interface==2)
+//!    || (pid==MOUSE && vid==MOUSE_VID && interface==2)
 //!
 //!  * 55883 rb list:
-//!      manufacturer=="ROBOBLOQ" && (pid==BLE && vid==BLE_VID && interface==2)
-//!      or (dongle) (pid==DONGLE && vid==DONGLE_VID && interface==2)
+//!    manufacturer=="ROBOBLOQ" && (pid==BLE && vid==BLE_VID && interface==2)
+//!    or (dongle) (pid==DONGLE && vid==DONGLE_VID && interface==2)
 //!
 //!  * 5503 serial list:
-//!      parseInt(productId,16)==CDC_PID && parseInt(vendorId,16)==CDC_VID
+//!    parseInt(productId,16)==CDC_PID && parseInt(vendorId,16)==CDC_VID
 //!
 //! `interface` is the USB `bInterfaceNumber` (the same value Windows
 //! hidapi extracts from the `MI_xx` token — verified against the bundled
@@ -25,20 +25,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{
-
-    check_device_type,
-    BLE_PID,
-    BLE_VID,
-    CDC_PID,
-    CDC_VID,
-    DONGLE_PID,
-    DONGLE_VID,
-    KEYBOARD_PID,
-    KEYBOARD_VID,
-    LIGHT_PID,
-    LIGHT_VID,
-    MOUSE_PID,
-    MOUSE_VID,
+    check_device_type, BLE_PID, BLE_VID, CDC_PID, CDC_VID, DONGLE_PID, DONGLE_VID, KEYBOARD_PID,
+    KEYBOARD_VID, LIGHT_PID, LIGHT_VID, MOUSE_PID, MOUSE_VID,
 };
 
 /// A discovered device (the shape node-hid / node-serialport return).
@@ -57,7 +45,10 @@ pub struct DiscoveredDevice {
 }
 
 fn read_trimmed(path: &Path) -> Option<String> {
-    fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 fn parse_hex_u16(s: &str) -> Option<u16> {
@@ -66,10 +57,8 @@ fn parse_hex_u16(s: &str) -> Option<u16> {
 
 /// Read the USB device directory attributes for a `/sys/bus/usb/devices` dir.
 fn usb_device_info(usbdev_dir: &Path) -> Option<(u16, u16, String)> {
-    let vid = read_trimmed(&usbdev_dir.join("idVendor"))
-        .and_then(|s| parse_hex_u16(&s))?;
-    let pid = read_trimmed(&usbdev_dir.join("idProduct"))
-        .and_then(|s| parse_hex_u16(&s))?;
+    let vid = read_trimmed(&usbdev_dir.join("idVendor")).and_then(|s| parse_hex_u16(&s))?;
+    let pid = read_trimmed(&usbdev_dir.join("idProduct")).and_then(|s| parse_hex_u16(&s))?;
     let manufacturer = read_trimmed(&usbdev_dir.join("manufacturer")).unwrap_or_default();
     Some((vid, pid, manufacturer))
 }

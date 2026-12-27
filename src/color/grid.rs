@@ -54,19 +54,19 @@ pub fn get_aspect_ratio(w: f64, h: f64) -> (usize, usize) {
 pub fn match_monitor_size(width_mm: f64, height_mm: f64) -> i32 {
     let r = (width_mm * width_mm + height_mm * height_mm).sqrt();
     let n = (r / 25.4).floor() as i64;
-    let mut i: i32 = 24;
-    if n >= 23 && n <= 25 {
-        i = 24;
-    } else if n >= 26 && n <= 30 {
-        i = 27;
-    } else if n >= 31 && n <= 32 {
-        i = 32;
-    } else if n >= 33 {
-        i = 34;
-    } else if n >= 42 {
-        i = 42; // unreachable (n>=33 already caught) — kept for faithfulness
+    if (23..=25).contains(&n) {
+        return 24;
     }
-    i
+    if (26..=30).contains(&n) {
+        return 27;
+    }
+    if (31..=32).contains(&n) {
+        return 32;
+    }
+    if n >= 33 {
+        return 34;
+    }
+    24
 }
 
 /// `displaySize(width, height)` (module 2930) — inches, rounded.
@@ -199,8 +199,14 @@ pub struct MonitorAspect {
 /// ```
 /// The aspect ratio is ALWAYS computed first (side effect order preserved:
 /// the destructuring runs before any branch).
-pub fn get_cols_and_rows(id: &str, lamps_amount: i32, monitor: &MonitorAspect, product_type: &str) -> ColsRows {
-    let special = id == "000100" || id == "000101" || id == "000102" || id == "000103" || id == "001c00";
+pub fn get_cols_and_rows(
+    id: &str,
+    lamps_amount: i32,
+    monitor: &MonitorAspect,
+    product_type: &str,
+) -> ColsRows {
+    let special =
+        id == "000100" || id == "000101" || id == "000102" || id == "000103" || id == "001c00";
     let (cols, rows) = get_aspect_ratio(monitor.aspect_width, monitor.aspect_height);
     // `8===e.length` uses UTF-16 length in JS; ids are ASCII hex here.
     if id.len() == 8 || id == "888888" || id == "000608" {
@@ -283,29 +289,65 @@ mod tests {
         assert_eq!(b.top_indexes2, (16..32).collect::<Vec<i64>>());
         assert_eq!(b.bottom_indexes1, (128..144).collect::<Vec<i64>>());
         assert_eq!(b.bottom_indexes2, (112..128).collect::<Vec<i64>>());
-        assert_eq!(b.left_indexes1, (0..9).map(|r| r * 16).collect::<Vec<i64>>());
-        assert_eq!(b.right_indexes1, (0..9).map(|r| r * 16 + 15).collect::<Vec<i64>>());
+        assert_eq!(
+            b.left_indexes1,
+            (0..9).map(|r| r * 16).collect::<Vec<i64>>()
+        );
+        assert_eq!(
+            b.right_indexes1,
+            (0..9).map(|r| r * 16 + 15).collect::<Vec<i64>>()
+        );
     }
 
     #[test]
     fn cols_and_rows_rules() {
-        let m = MonitorAspect { aspect_width: 1920.0, aspect_height: 1080.0 };
+        let m = MonitorAspect {
+            aspect_width: 1920.0,
+            aspect_height: 1080.0,
+        };
         // 8-char id -> aspect
-        assert_eq!(get_cols_and_rows("00000100", 0, &m, "light"), ColsRows { cols: 16, rows: 9 });
+        assert_eq!(
+            get_cols_and_rows("00000100", 0, &m, "light"),
+            ColsRows { cols: 16, rows: 9 }
+        );
         // 888888 -> aspect
-        assert_eq!(get_cols_and_rows("888888", 0, &m, "light"), ColsRows { cols: 16, rows: 9 });
+        assert_eq!(
+            get_cols_and_rows("888888", 0, &m, "light"),
+            ColsRows { cols: 16, rows: 9 }
+        );
         // 001102 -> fixed 16x9
-        assert_eq!(get_cols_and_rows("001102", 0, &m, "light"), ColsRows { cols: 16, rows: 9 });
+        assert_eq!(
+            get_cols_and_rows("001102", 0, &m, "light"),
+            ColsRows { cols: 16, rows: 9 }
+        );
         // 000100..000103, 001c00 -> 6x5
-        assert_eq!(get_cols_and_rows("000101", 0, &m, "light"), ColsRows { cols: 6, rows: 5 });
-        assert_eq!(get_cols_and_rows("001c00", 0, &m, "light"), ColsRows { cols: 6, rows: 5 });
+        assert_eq!(
+            get_cols_and_rows("000101", 0, &m, "light"),
+            ColsRows { cols: 6, rows: 5 }
+        );
+        assert_eq!(
+            get_cols_and_rows("001c00", 0, &m, "light"),
+            ColsRows { cols: 6, rows: 5 }
+        );
         // lamps >= 2*(cols+rows) -> aspect (2*(16+9)=50)
-        assert_eq!(get_cols_and_rows("040404", 50, &m, "light"), ColsRows { cols: 16, rows: 9 });
+        assert_eq!(
+            get_cols_and_rows("040404", 50, &m, "light"),
+            ColsRows { cols: 16, rows: 9 }
+        );
         // lamps in [22, 50) -> 6x5
-        assert_eq!(get_cols_and_rows("040404", 22, &m, "light"), ColsRows { cols: 6, rows: 5 });
+        assert_eq!(
+            get_cols_and_rows("040404", 22, &m, "light"),
+            ColsRows { cols: 6, rows: 5 }
+        );
         // lamps < 22 + keyboard -> 21x6
-        assert_eq!(get_cols_and_rows("040404", 10, &m, "keyboard"), ColsRows { cols: 21, rows: 6 });
+        assert_eq!(
+            get_cols_and_rows("040404", 10, &m, "keyboard"),
+            ColsRows { cols: 21, rows: 6 }
+        );
         // default -> 3x2
-        assert_eq!(get_cols_and_rows("040404", 10, &m, "light"), ColsRows { cols: 3, rows: 2 });
+        assert_eq!(
+            get_cols_and_rows("040404", 10, &m, "light"),
+            ColsRows { cols: 3, rows: 2 }
+        );
     }
 }

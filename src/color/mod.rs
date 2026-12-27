@@ -7,6 +7,7 @@
 //! The original JS code passes two different object shapes around:
 //!   * `{r, g, b}`            ("RGB variant")
 //!   * `{red, green, blue}`   ("RGB2 variant", used for screen samples)
+//!
 //! and functions such as `convertToBlack` / `isCloseToBlack` behave
 //! differently depending on which properties exist on the object
 //! (`undefined <= n` is `false` in JS, `hasOwnProperty("red")` gates
@@ -32,7 +33,14 @@ pub enum Color {
     Rgb2 { red: i32, green: i32, blue: i32 },
     /// Both property sets present (only reachable through the `ajustColorOrder`
     /// default/passthrough branch in JS).
-    RgbBoth { r: i32, g: i32, b: i32, red: i32, green: i32, blue: i32 },
+    RgbBoth {
+        r: i32,
+        g: i32,
+        b: i32,
+        red: i32,
+        green: i32,
+        blue: i32,
+    },
     /// JS `undefined` pixel (only produced by sampling with non-divisible sizes;
     /// the original crashes there, we degrade gracefully).
     Undefined,
@@ -117,9 +125,13 @@ pub fn convert_to_black(c: Color, threshold: i32) -> Color {
         Color::Rgb2 { .. } | Color::Black | Color::Undefined => false,
     };
     let second = match c {
-        Color::Rgb2 { red, green, blue } => red <= threshold && green <= threshold && blue <= threshold,
+        Color::Rgb2 { red, green, blue } => {
+            red <= threshold && green <= threshold && blue <= threshold
+        }
         Color::Black => true, // has all six properties, all zero
-        Color::RgbBoth { red, green, blue, .. } => red <= threshold && green <= threshold && blue <= threshold,
+        Color::RgbBoth {
+            red, green, blue, ..
+        } => red <= threshold && green <= threshold && blue <= threshold,
         _ => false,
     };
     if first || second {
@@ -135,12 +147,63 @@ pub fn convert_to_black(c: Color, threshold: i32) -> Color {
             (Color::Rgb { r, g: _, b: _ }, 0) => Some(*r),
             (Color::Rgb { r: _, g, b: _ }, 1) => Some(*g),
             (Color::Rgb { r: _, g: _, b }, 2) => Some(*b),
-            (Color::Rgb2 { red, green: _, blue: _ }, 0) => Some(*red),
-            (Color::Rgb2 { red: _, green, blue: _ }, 1) => Some(*green),
-            (Color::Rgb2 { red: _, green: _, blue }, 2) => Some(*blue),
-            (Color::RgbBoth { r, g: _, b: _, red: _, green: _, blue: _ }, 0) => Some(*r),
-            (Color::RgbBoth { r: _, g, b: _, red: _, green: _, blue: _ }, 1) => Some(*g),
-            (Color::RgbBoth { r: _, g: _, b, red: _, green: _, blue: _ }, 2) => Some(*b),
+            (
+                Color::Rgb2 {
+                    red,
+                    green: _,
+                    blue: _,
+                },
+                0,
+            ) => Some(*red),
+            (
+                Color::Rgb2 {
+                    red: _,
+                    green,
+                    blue: _,
+                },
+                1,
+            ) => Some(*green),
+            (
+                Color::Rgb2 {
+                    red: _,
+                    green: _,
+                    blue,
+                },
+                2,
+            ) => Some(*blue),
+            (
+                Color::RgbBoth {
+                    r,
+                    g: _,
+                    b: _,
+                    red: _,
+                    green: _,
+                    blue: _,
+                },
+                0,
+            ) => Some(*r),
+            (
+                Color::RgbBoth {
+                    r: _,
+                    g,
+                    b: _,
+                    red: _,
+                    green: _,
+                    blue: _,
+                },
+                1,
+            ) => Some(*g),
+            (
+                Color::RgbBoth {
+                    r: _,
+                    g: _,
+                    b,
+                    red: _,
+                    green: _,
+                    blue: _,
+                },
+                2,
+            ) => Some(*b),
             _ => None,
         }
     };
@@ -160,7 +223,11 @@ pub fn convert_to_black(c: Color, threshold: i32) -> Color {
     if let Some(m) = marked {
         if collected.len() == 2 {
             let val = get(&c, m).unwrap();
-            let boosted = if (1.5 * val as f64) > 255.0 { 255 } else { (1.5 * val as f64) as i32 };
+            let boosted = if (1.5 * val as f64) > 255.0 {
+                255
+            } else {
+                (1.5 * val as f64) as i32
+            };
             let mut out = c;
             for idx in collected {
                 set(&mut out, idx, 0);
@@ -207,9 +274,14 @@ fn set(c: &mut Color, idx: usize, v: i32) {
 /// Only objects that carry a `red` property are considered.
 pub fn is_close_to_black(c: Color, threshold: i32) -> bool {
     match c {
-        Color::Rgb2 { red, green, blue } => red < threshold && green < threshold && blue < threshold,
-        Color::Black => 0 < threshold && 0 < threshold && 0 < threshold,
-        Color::RgbBoth { red, green, blue, .. } => red < threshold && green < threshold && blue < threshold,
+        Color::Rgb2 { red, green, blue } => {
+            red < threshold && green < threshold && blue < threshold
+        }
+        // r=g=b=0, so `0 < t && 0 < t && 0 < t` reduces to `0 < t`.
+        Color::Black => 0 < threshold,
+        Color::RgbBoth {
+            red, green, blue, ..
+        } => red < threshold && green < threshold && blue < threshold,
         _ => false,
     }
 }
@@ -257,28 +329,56 @@ pub fn ajust_color_order(c: Color, wire_map: &str) -> Color {
         // JS `a || b` — first truthy value; both falsy -> the last one (0/undefined).
         match a {
             Some(v) if v != 0 => v,
-            _ => match b {
-                Some(v) => v,
-                None => 0,
-            },
+            _ => b.unwrap_or_default(),
         }
     };
     let (r0, g0, b0) = (c.r(), c.g(), c.b());
     let (red, green, blue) = (c.red(), c.green(), c.blue());
     match wire_map {
-        "RGB" => Color::Rgb { r: pick(r0, red), g: pick(g0, green), b: pick(b0, blue) },
-        "RBG" => Color::Rgb { r: pick(r0, red), g: pick(b0, blue), b: pick(g0, green) },
-        "GRB" => Color::Rgb { r: pick(g0, green), g: pick(r0, red), b: pick(b0, blue) },
-        "GBR" => Color::Rgb { r: pick(g0, green), g: pick(b0, blue), b: pick(r0, red) },
-        "BRG" => Color::Rgb { r: pick(b0, blue), g: pick(r0, red), b: pick(g0, green) },
-        "BGR" => Color::Rgb { r: pick(b0, blue), g: pick(g0, green), b: pick(r0, red) },
+        "RGB" => Color::Rgb {
+            r: pick(r0, red),
+            g: pick(g0, green),
+            b: pick(b0, blue),
+        },
+        "RBG" => Color::Rgb {
+            r: pick(r0, red),
+            g: pick(b0, blue),
+            b: pick(g0, green),
+        },
+        "GRB" => Color::Rgb {
+            r: pick(g0, green),
+            g: pick(r0, red),
+            b: pick(b0, blue),
+        },
+        "GBR" => Color::Rgb {
+            r: pick(g0, green),
+            g: pick(b0, blue),
+            b: pick(r0, red),
+        },
+        "BRG" => Color::Rgb {
+            r: pick(b0, blue),
+            g: pick(r0, red),
+            b: pick(g0, green),
+        },
+        "BGR" => Color::Rgb {
+            r: pick(b0, blue),
+            g: pick(g0, green),
+            b: pick(r0, red),
+        },
         // default: `r = e` (same object) then r/g/b coerced to 0 when absent.
         // For an `{red,green,blue}` input this ADDS r:0,g:0,b:0 to the object,
         // which makes the following `convertToBlack` see `0<=t` on r/g/b and
         // return black for every color.  We model that by returning RgbBoth.
         _ => match c {
             Color::Rgb { r, g, b } => Color::Rgb { r, g, b },
-            Color::Rgb2 { red, green, blue } => Color::RgbBoth { r: 0, g: 0, b: 0, red, green, blue },
+            Color::Rgb2 { red, green, blue } => Color::RgbBoth {
+                r: 0,
+                g: 0,
+                b: 0,
+                red,
+                green,
+                blue,
+            },
             other => other,
         },
     }
@@ -332,7 +432,11 @@ pub struct Calibration {
 
 impl Default for Calibration {
     fn default() -> Self {
-        Self { r: 255, g: 255, b: 255 }
+        Self {
+            r: 255,
+            g: 255,
+            b: 255,
+        }
     }
 }
 
@@ -351,9 +455,17 @@ mod tests {
 
     #[test]
     fn convert_to_black_rgb2_variant() {
-        let c = Color::Rgb2 { red: 5, green: 5, blue: 5 };
+        let c = Color::Rgb2 {
+            red: 5,
+            green: 5,
+            blue: 5,
+        };
         assert_eq!(convert_to_black(c, 20), Color::Black);
-        let c2 = Color::Rgb2 { red: 200, green: 10, blue: 10 };
+        let c2 = Color::Rgb2 {
+            red: 200,
+            green: 10,
+            blue: 10,
+        };
         match convert_to_black(c2, 20) {
             Color::Rgb2 { red, green, blue } => {
                 assert_eq!(red, 255); // 1.5*200=300 > 255 -> 255
@@ -367,13 +479,31 @@ mod tests {
     #[test]
     fn convert_to_black_no_boost_without_two_collected() {
         // only one key <= 50 -> no boost
-        let c = Color::Rgb { r: 250, g: 100, b: 30 };
-        assert_eq!(convert_to_black(c, 20), Color::Rgb { r: 250, g: 100, b: 30 });
+        let c = Color::Rgb {
+            r: 250,
+            g: 100,
+            b: 30,
+        };
+        assert_eq!(
+            convert_to_black(c, 20),
+            Color::Rgb {
+                r: 250,
+                g: 100,
+                b: 30
+            }
+        );
     }
 
     #[test]
     fn is_close_to_black_only_red_variant() {
-        assert!(is_close_to_black(Color::Rgb2 { red: 1, green: 2, blue: 3 }, 10));
+        assert!(is_close_to_black(
+            Color::Rgb2 {
+                red: 1,
+                green: 2,
+                blue: 3
+            },
+            10
+        ));
         assert!(!is_close_to_black(Color::Rgb { r: 1, g: 2, b: 3 }, 10));
         assert!(is_close_to_black(Color::Black, 10));
     }
@@ -389,22 +519,85 @@ mod tests {
 
     #[test]
     fn ajust_color_order_variants() {
-        let c = Color::Rgb2 { red: 10, green: 20, blue: 30 };
-        assert_eq!(ajust_color_order(c, "RGB"), Color::Rgb { r: 10, g: 20, b: 30 });
-        assert_eq!(ajust_color_order(c, "RBG"), Color::Rgb { r: 10, g: 30, b: 20 });
-        assert_eq!(ajust_color_order(c, "GRB"), Color::Rgb { r: 20, g: 10, b: 30 });
-        assert_eq!(ajust_color_order(c, "GBR"), Color::Rgb { r: 20, g: 30, b: 10 });
-        assert_eq!(ajust_color_order(c, "BRG"), Color::Rgb { r: 30, g: 10, b: 20 });
-        assert_eq!(ajust_color_order(c, "BGR"), Color::Rgb { r: 30, g: 20, b: 10 });
+        let c = Color::Rgb2 {
+            red: 10,
+            green: 20,
+            blue: 30,
+        };
+        assert_eq!(
+            ajust_color_order(c, "RGB"),
+            Color::Rgb {
+                r: 10,
+                g: 20,
+                b: 30
+            }
+        );
+        assert_eq!(
+            ajust_color_order(c, "RBG"),
+            Color::Rgb {
+                r: 10,
+                g: 30,
+                b: 20
+            }
+        );
+        assert_eq!(
+            ajust_color_order(c, "GRB"),
+            Color::Rgb {
+                r: 20,
+                g: 10,
+                b: 30
+            }
+        );
+        assert_eq!(
+            ajust_color_order(c, "GBR"),
+            Color::Rgb {
+                r: 20,
+                g: 30,
+                b: 10
+            }
+        );
+        assert_eq!(
+            ajust_color_order(c, "BRG"),
+            Color::Rgb {
+                r: 30,
+                g: 10,
+                b: 20
+            }
+        );
+        assert_eq!(
+            ajust_color_order(c, "BGR"),
+            Color::Rgb {
+                r: 30,
+                g: 20,
+                b: 10
+            }
+        );
     }
 
     #[test]
     fn batch_color_calibration_scales() {
-        let cal = Calibration { r: 255, g: 128, b: 0 };
-        let out =
-            batch_color_calibration(&cal, &[Color::Rgb2 { red: 255, green: 255, blue: 255 }])
-                .unwrap();
-        assert_eq!(out[0], Color::Rgb2 { red: 255, green: 128, blue: 0 });
+        let cal = Calibration {
+            r: 255,
+            g: 128,
+            b: 0,
+        };
+        let out = batch_color_calibration(
+            &cal,
+            &[Color::Rgb2 {
+                red: 255,
+                green: 255,
+                blue: 255,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            out[0],
+            Color::Rgb2 {
+                red: 255,
+                green: 128,
+                blue: 0
+            }
+        );
     }
 
     #[test]

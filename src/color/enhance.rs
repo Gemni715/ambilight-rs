@@ -55,11 +55,7 @@ impl Default for Enhancer {
 
 impl Enhancer {
     /// Build from resolved store values.
-    pub fn from_store(
-        saturation: f64,
-        gamma: f64,
-        dark_lift: i32,
-    ) -> Self {
+    pub fn from_store(saturation: f64, gamma: f64, dark_lift: i32) -> Self {
         Self {
             saturation,
             gamma,
@@ -83,14 +79,32 @@ impl Enhancer {
             }
             Color::Rgb2 { red, green, blue } => {
                 let (r, g, b) = self.enhance(red as f64, green as f64, blue as f64);
-                Color::Rgb2 { red: r, green: g, blue: b }
+                Color::Rgb2 {
+                    red: r,
+                    green: g,
+                    blue: b,
+                }
             }
-            Color::RgbBoth { r, g, b, red, green, blue } => {
+            Color::RgbBoth {
+                r,
+                g,
+                b,
+                red,
+                green,
+                blue,
+            } => {
                 let (nr, ng, nb) = self.enhance(r as f64, g as f64, b as f64);
                 // Both property sets describe the same colour: keep them
                 // consistent.
                 let _ = (red, green, blue);
-                Color::RgbBoth { r: nr, g: ng, b: nb, red: nr, green: ng, blue: nb }
+                Color::RgbBoth {
+                    r: nr,
+                    g: ng,
+                    b: nb,
+                    red: nr,
+                    green: ng,
+                    blue: nb,
+                }
             }
         }
     }
@@ -200,11 +214,23 @@ mod tests {
     fn identity_is_noop() {
         let e = identity();
         for c in [
-            Color::Rgb2 { red: 200, green: 100, blue: 50 },
-            Color::Rgb { r: 10, g: 20, b: 30 },
+            Color::Rgb2 {
+                red: 200,
+                green: 100,
+                blue: 50,
+            },
+            Color::Rgb {
+                r: 10,
+                g: 20,
+                b: 30,
+            },
             Color::Black,
             Color::Undefined,
-            Color::Rgb2 { red: 0, green: 0, blue: 0 },
+            Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0,
+            },
         ] {
             assert_eq!(e.apply_one(c), c, "identity changed {c:?}");
         }
@@ -218,18 +244,30 @@ mod tests {
             dark_lift: 40,
         };
         // (10,20,30): max 30 < 40 -> scaled by 40/30 -> (13.3,26.7,40)
-        match e.apply_one(Color::Rgb2 { red: 10, green: 20, blue: 30 }) {
+        match e.apply_one(Color::Rgb2 {
+            red: 10,
+            green: 20,
+            blue: 30,
+        }) {
             Color::Rgb2 { red, green, blue } => {
-                assert!(red >= 13 && red <= 14, "red {red}");
-                assert!(green >= 26 && green <= 27, "green {green}");
-                assert!(blue >= 39 && blue <= 41, "blue {blue}");
+                assert!((13..=14).contains(&red), "red {red}");
+                assert!((26..=27).contains(&green), "green {green}");
+                assert!((39..=41).contains(&blue), "blue {blue}");
             }
             _ => panic!("expected Rgb2"),
         }
         // A colour already above the floor is untouched.
         assert_eq!(
-            e.apply_one(Color::Rgb2 { red: 100, green: 50, blue: 25 }),
-            Color::Rgb2 { red: 100, green: 50, blue: 25 }
+            e.apply_one(Color::Rgb2 {
+                red: 100,
+                green: 50,
+                blue: 25
+            }),
+            Color::Rgb2 {
+                red: 100,
+                green: 50,
+                blue: 25
+            }
         );
     }
 
@@ -240,7 +278,18 @@ mod tests {
             gamma: 0.9,
             dark_lift: 40,
         };
-        assert_eq!(e.apply_one(Color::Rgb2 { red: 0, green: 0, blue: 0 }), Color::Rgb2 { red: 0, green: 0, blue: 0 });
+        assert_eq!(
+            e.apply_one(Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0
+            }),
+            Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0
+            }
+        );
         assert_eq!(e.apply_one(Color::Black), Color::Black);
     }
 
@@ -252,10 +301,17 @@ mod tests {
             dark_lift: 0,
         };
         // (200,100,50): HSV s ~ 0.75 -> boosted; hue (red-orange) preserved.
-        match e.apply_one(Color::Rgb2 { red: 200, green: 100, blue: 50 }) {
+        match e.apply_one(Color::Rgb2 {
+            red: 200,
+            green: 100,
+            blue: 50,
+        }) {
             Color::Rgb2 { red, green, blue } => {
                 // Channel ordering preserved (r > g > b).
-                assert!(red > green && green > blue, "hue order lost: {red},{green},{blue}");
+                assert!(
+                    red > green && green > blue,
+                    "hue order lost: {red},{green},{blue}"
+                );
                 // More vivid than the input: the spread between max and min
                 // channels increases.
                 let spread_in = 200 - 50;
@@ -275,8 +331,16 @@ mod tests {
         };
         // s = 0 -> stays gray (no colour cast on neutrals).
         assert_eq!(
-            e.apply_one(Color::Rgb2 { red: 128, green: 128, blue: 128 }),
-            Color::Rgb2 { red: 128, green: 128, blue: 128 }
+            e.apply_one(Color::Rgb2 {
+                red: 128,
+                green: 128,
+                blue: 128
+            }),
+            Color::Rgb2 {
+                red: 128,
+                green: 128,
+                blue: 128
+            }
         );
     }
 
@@ -288,9 +352,13 @@ mod tests {
             dark_lift: 0,
         };
         // (50,50,50): v = 50/255 = 0.196 -> 0.196^0.5 = 0.443 -> ~113
-        match e.apply_one(Color::Rgb2 { red: 50, green: 50, blue: 50 }) {
+        match e.apply_one(Color::Rgb2 {
+            red: 50,
+            green: 50,
+            blue: 50,
+        }) {
             Color::Rgb2 { red, .. } => {
-                assert!(red >= 100 && red <= 125, "brightened value {red}");
+                assert!((100..=125).contains(&red), "brightened value {red}");
             }
             _ => panic!("expected Rgb2"),
         }
@@ -303,11 +371,15 @@ mod tests {
             gamma: 0.5,
             dark_lift: 200,
         };
-        match e.apply_one(Color::Rgb2 { red: 255, green: 255, blue: 255 }) {
+        match e.apply_one(Color::Rgb2 {
+            red: 255,
+            green: 255,
+            blue: 255,
+        }) {
             Color::Rgb2 { red, green, blue } => {
-                assert!(red >= 0 && red <= 255);
-                assert!(green >= 0 && green <= 255);
-                assert!(blue >= 0 && blue <= 255);
+                assert!((0..=255).contains(&red));
+                assert!((0..=255).contains(&green));
+                assert!((0..=255).contains(&blue));
             }
             _ => panic!("expected Rgb2"),
         }
@@ -317,8 +389,16 @@ mod tests {
     fn apply_preserves_length_and_shape() {
         let e = Enhancer::default();
         let grid = vec![
-            Color::Rgb2 { red: 200, green: 100, blue: 50 },
-            Color::Rgb2 { red: 10, green: 20, blue: 30 },
+            Color::Rgb2 {
+                red: 200,
+                green: 100,
+                blue: 50,
+            },
+            Color::Rgb2 {
+                red: 10,
+                green: 20,
+                blue: 30,
+            },
             Color::Undefined,
         ];
         let out = e.apply(&grid);
@@ -360,7 +440,11 @@ mod tests {
         // stay blue-dominant, never flip to magenta/purple.
         let e = Enhancer::default();
         for (r, g, b) in [(0, 0, 255), (0, 0, 100), (30, 60, 200)] {
-            match e.apply_one(Color::Rgb2 { red: r, green: g, blue: b }) {
+            match e.apply_one(Color::Rgb2 {
+                red: r,
+                green: g,
+                blue: b,
+            }) {
                 Color::Rgb2 { red, green, blue } => {
                     assert!(
                         blue > red && blue > green,

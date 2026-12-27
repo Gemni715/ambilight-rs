@@ -115,9 +115,8 @@ impl HidTransport {
                 if r == 0 {
                     continue; // timeout
                 }
-                let n = unsafe {
-                    libc::read(fdv, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
-                };
+                let n =
+                    unsafe { libc::read(fdv, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
                 if n <= 0 {
                     break; // EOF or error -> device gone
                 }
@@ -220,8 +219,8 @@ impl HidTransport {
                     return;
                 }
             }
-        } else if write_fd(fdv, &prefixed(req)).is_err() {
-            return;
+        } else {
+            let _ = write_fd(fdv, &prefixed(req));
         }
     }
 

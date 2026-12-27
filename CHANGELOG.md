@@ -4,6 +4,52 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.3] — 2026-12-27
+
+*Complete verification + optimization pass: zero clippy warnings, robust
+transport writes, and a per-frame conversion memo in the sync engine.*
+
+### Changed
+
+- **Transport `write_fd` is now robust** (`src/transport/mod.rs`): loops over
+  short writes and retries on `EINTR`.  hidraw writes of <= 65 bytes are atomic
+  in practice, so this is invisible in normal operation but strictly safer (the
+  single-write port would drop the tail of a short write and surface `EINTR` as
+  an error).
+- **`dataList` is capped at 512 entries** (`src/transport/mod.rs`): the
+  original grows it unbounded (a multi-day session accumulates every received
+  frame).  `find` only matches a recent response's packet-id byte, so dropping
+  the oldest entries is behaviourally invisible.  Documented deviation.
+- **Sync engine memoises the full-frame RGB conversion** (`src/sync/mod.rs`):
+  when several devices share a monitor, the faithful sampling path converts the
+  same bytes once per `displayId` and borrows the result instead of re-running
+  `frame_to_colors` per device.  The border path never touches the memo.
+  2 regression tests (shared display -> identical rings; distinct displays ->
+  distinct rings, proving the memo is keyed correctly).
+
+### Fixed
+
+- **Two clippy errors** — `is_close_to_black` Black arm reduced to `0 < threshold`
+  (r=g=b=0, semantics identical); capture `stride <= 0` on a `usize` -> `stride == 0`.
+- **`match_monitor_size` dead branch** (`src/color/grid.rs`): the unreachable
+  `n >= 42` arm (shadowed by `n >= 33`) is removed; rewritten with
+  `RangeInclusive::contains` for clarity.
+- **Identity `map_err`** removed in `device/ble.rs`; `e.get(i).unwrap_or(&0)`
+  replaced with direct indexing in `device/{ble,dongle}.rs` `set_section_led`.
+- **GUI viewport** built in the `NativeOptions` initializer
+  (`src/gui/mod.rs`) instead of a post-hoc field assignment.
+- `clamp_5_100` uses `i32::clamp`; `js_write_u*`/`write_rb` take `&mut [u8]`
+  slices; `streams().to_vec()` instead of `iter().cloned().collect()`;
+  `contains()` instead of `iter().any()`; `.div_ceil()` instead of hand-rolled
+  ceiling division; instance lock opens without `truncate`.
+
+### Verified
+
+- `cargo clippy --all-targets`: **0 errors, 0 warnings** (was 2 errors + ~60
+  warnings).  `cargo test`: **122/122 pass** (2 new memo regression tests).
+  Faithful-port index loops kept with `#![allow(clippy::needless_range_loop)]`
+  + fidelity comment (layout.rs, lowlight.rs) rather than rewritten.
+
 ## [0.2.2] — 2026-12-27
 
 *Colour fix: the perceptual-enhancement HSV round-trip had sectors 4 and 5
