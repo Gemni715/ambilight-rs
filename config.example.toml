@@ -48,9 +48,9 @@
 # Perceptual colour enhancement (mission priority 1).  Hue-preserving; the
 # electrical limit (per-segment channel sum <= 255) is enforced downstream.
 # enabled = true          # true (default) = apply; false = original colours
-# saturation = 1.4        # HSV saturation multiplier (default 1.4, 0..3).  1.0 = off
-# gamma = 0.92            # luminance gamma (default 0.92, 0.2..2).  < 1 brightens midtones
-# dark_lift = 28          # dark-tone floor (default 28, 0..128).  0 = off
+# saturation = 2.6        # HSV saturation multiplier (default 2.6, 0..3).  1.0 = off
+# gamma = 0.82            # luminance gamma (default 0.82, 0.2..2).  < 1 brightens midtones
+# dark_lift = 45          # dark-tone floor (default 45, 0..128).  0 = off
 
 [temporal]
 # Adaptive temporal smoothing (mission priority 3).  Fast on large scene

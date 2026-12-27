@@ -4,6 +4,40 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.4] — 2026-12-27
+
+*Vivid colour preset + close-to-tray on X (system tray, pure-Rust SNI/ksni).*
+
+### Added
+
+- **Close-to-tray on X** (`src/gui/mod.rs`, `src/main.rs`): pressing the
+  window's X closes it for real while the process keeps running — the
+  capture/sync pipeline stays alive (Liga keeps syncing). A system-tray icon
+  (new dependency `tray-icon` 0.29 with the `ksni` feature: pure-Rust SNI over
+  D-Bus, **no GTK, no libappindicator, no XWayland**) appears in the taskbar
+  tray area. Right-clicking it shows a context menu with **Abrir a interface**
+  (re-opens the GUI; eframe reuses its thread-local event loop, so re-running
+  `run_native` is supported) and **Fechar tudo** (lights off + disconnect +
+  exit). Left/middle-click also re-opens the GUI. Ctrl+C/SIGTERM closes the
+  app whether the window is open or hidden (the hidden wait-loop polls the quit
+  flag every 50 ms). If no StatusNotifier host is available, the app falls
+  back to the old behaviour (close = exit).
+- **Tray icon is generated procedurally** (rounded dark tile + gradient
+  ambilight border, mirroring the app icon) because `Icon::from_path` is
+  Windows-only and the tray-icon crate pulls in no image decoder. Covered by
+  unit tests (shape, transparent corners, gradient stops).
+
+### Changed
+
+- **Vivid colour preset** (`src/color/enhance.rs`, `src/config.rs`): the
+  `[enhance]` defaults are raised to `saturation 2.6` (was 1.4),
+  `gamma 0.82` (was 0.92) and `dark_lift 45` (was 28) — mission "cores o mais
+  fortes/vívidas possíveis". Every step remains hue-preserving, so pure hues
+  (blue stays blue — regression-tested) keep their identity while
+  washed-out/low-saturation colours gain intensity. All values stay inside the
+  existing clamps (saturation ≤ 3.0, gamma ≥ 0.2, dark_lift ≤ 128);
+  `enabled = false` still reproduces the un-enhanced colours.
+
 ## [0.2.3] — 2026-12-27
 
 *Complete verification + optimization pass: zero clippy warnings, robust

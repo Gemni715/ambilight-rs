@@ -32,23 +32,27 @@ use super::Color;
 #[derive(Debug, Clone, Copy)]
 pub struct Enhancer {
     /// HSV saturation multiplier.  `1.0` = off, `> 1` = more vivid
-    /// (capped so no channel clips).  Default 1.4.
+    /// (capped so no channel clips).  Default 2.6 (vivid preset).
     pub saturation: f64,
     /// Luminance gamma applied to the HSV value.  `< 1.0` brightens
-    /// midtones, `1.0` = off.  Default 0.92.
+    /// midtones, `1.0` = off.  Default 0.82 (vivid preset).
     pub gamma: f64,
     /// Minimum brightness floor for dark colours: any colour whose brightest
     /// channel is below this value is scaled up (hue preserved) so it stays
-    /// visible.  `0` = off.  Default 28.
+    /// visible.  `0` = off.  Default 45 (vivid preset).
     pub dark_lift: i32,
 }
 
 impl Default for Enhancer {
     fn default() -> Self {
+        // Vivid preset (mission: "cores o mais fortes/vívidas possíveis").
+        // Every value stays inside the config clamps (saturation <= 3.0,
+        // gamma >= 0.2, dark_lift <= 128) and the hue is preserved by all
+        // three steps, so pure hues (blue, red, ...) keep their identity.
         Self {
-            saturation: 1.4,
-            gamma: 0.92,
-            dark_lift: 28,
+            saturation: 2.6,
+            gamma: 0.82,
+            dark_lift: 45,
         }
     }
 }

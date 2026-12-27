@@ -534,16 +534,17 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
         });
     }
 
-    // Open the window.  `#[tokio::main]` runs this future on the process's
-    // main thread (block_on), and winit requires its event loop there, so the
-    // blocking eframe call is made directly — spawned tasks keep running on
-    // the runtime's worker threads meanwhile.
+    // Open the window (re-openable loop below).  `#[tokio::main]` runs this
+    // future on the process's main thread (block_on), and winit requires its
+    // event loop there, so the blocking eframe call is made directly —
+    // spawned tasks keep running on the runtime's worker threads meanwhile.
     let gui_shared = shared.clone();
 
     // Graceful shutdown on Ctrl+C / SIGTERM (mission priority 6): tokio
     // captures both signals (preventing the default terminate), sets the quit
-    // flag, and the GUI closes itself on the next repaint (<= 500 ms), so the
-    // shutdown path below (lights off + disconnect) always runs.
+    // flag, and the GUI closes itself on the next repaint (<= 500 ms) — or,
+    // when hidden in the tray, the wait loop polls the flag every 50 ms — so
+    // the shutdown path below (lights off + disconnect) always runs.
     {
         let shared = shared.clone();
         tokio::spawn(async move {
@@ -561,8 +562,71 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
         });
     }
 
-    info!("GUI running — close the window to exit");
-    gui::launch(gui_shared).map_err(|e| anyhow::anyhow!("gui: {e}"))?;
+    // System tray (mission: close-to-tray on X).  Created once, OUTSIDE
+    // eframe, and held for the whole run_gui lifetime — `TrayIcon::drop`
+    // removes the icon.  If no StatusNotifier host is available, fall back
+    // to the old behaviour (closing the window exits the app).
+    let tray = gui::create_tray();
+
+    // X closes the window for real (eframe's run() returns; the process
+    // stays alive and the capture/sync pipeline keeps running).  While
+    // hidden we wait for tray events: "Abrir"/left-click re-opens the window
+    // (eframe reuses its thread-local event loop, so re-running is
+    // supported), "Fechar tudo"/SIGTERM/Ctrl+C shuts everything down.
+    loop {
+        if shared.quit.load(Ordering::Relaxed) {
+            break;
+        }
+        gui::launch(gui_shared.clone()).map_err(|e| anyhow::anyhow!("gui: {e}"))?;
+
+        if shared.quit.load(Ordering::Relaxed) {
+            break; // SIGTERM / Ctrl+C / "Fechar tudo" while visible
+        }
+
+        if tray.is_none() {
+            break; // no tray — X means exit (fallback)
+        }
+
+        // --- hidden: wait for tray/menu events -----------------------------
+        info!("GUI closed to tray — running in the background");
+
+        // Test hook (`AMBILIGHT_TEST_AUTO_REOPEN_MS`): re-open the window
+        // once after the configured delay, so the live smoke test can drive
+        // the close-to-tray -> re-open cycle without a tray click.
+        let mut auto_reopen_at = std::env::var("AMBILIGHT_TEST_AUTO_REOPEN_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|ms| Instant::now() + Duration::from_millis(ms));
+
+        loop {
+            if shared.quit.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Some(at) = auto_reopen_at {
+                if Instant::now() >= at {
+                    auto_reopen_at = None; // one-shot
+                    info!("test hook: auto-reopening the GUI window");
+                    break;
+                }
+            }
+            match gui::poll_tray_action() {
+                gui::TrayAction::Open => break, // re-open the window
+                gui::TrayAction::QuitAll => {
+                    shared.quit.store(true, Ordering::Relaxed);
+                    break;
+                }
+                gui::TrayAction::None => {}
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        if shared.quit.load(Ordering::Relaxed) {
+            break;
+        }
+        info!("re-opening the GUI window");
+    }
+
+    // Remove the tray icon before shutting down.
+    drop(tray);
 
     // Shutdown (the `Be()` analogue): stop the poller, turn the lights off
     // and disconnect every device.

@@ -1,6 +1,6 @@
 [package]
 name = "ambilight-rs"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Native Rust port of the DX Light (Robobloq quiklight) Ambilight/Sync feature for Arch Linux / CachyOS (Wayland)"
 license = "MIT"
@@ -22,6 +22,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serialport = "4.10"
 sha2 = "0.10"
+# System-tray icon (mission: close-to-tray on X).  `ksni` = pure-Rust SNI over
+# D-Bus (no GTK / libappindicator, no XWayland) + muda menu snapshots.  muda is
+# a non-optional dependency of tray-icon, so the context menu works without GTK.
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 toml = "1.2"
 tracing = "0.1"

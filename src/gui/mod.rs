@@ -41,6 +41,18 @@
 //!   pending).
 //! * Enter/Space also toggle the switch (keyboard accessibility + testable
 //!   with the uinput `synkey` helper).
+//!
+//! # Close-to-tray (mission: minimize-to-tray on X)
+//!
+//! Pressing the window's X closes it for real (eframe's `run()` returns);
+//! the process stays alive and keeps the capture/sync pipeline running.  A
+//! system-tray icon (pure-Rust SNI/ksni over D-Bus — no GTK, no XWayland)
+//! is created OUTSIDE eframe in `run_gui` and held there, so it survives the
+//! window close/recreation.  Right-clicking it shows a context menu with
+//! "Abrir a interface" (re-runs eframe; eframe reuses its thread-local event
+//! loop, so re-opening is supported) and "Fechar tudo" (shuts the whole app
+//! down).  A left-click also re-opens the window.  While the window is
+//! visible, [`poll_tray_action`] is drained from [`GuiApp::ui`] instead.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,6 +61,8 @@ use std::time::Duration;
 use eframe::egui;
 use tokio::sync::mpsc;
 use tracing::{error, info};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
 
 use crate::capture::{self, Monitor};
 use crate::config::Store;
@@ -143,12 +157,191 @@ impl GuiShared {
 }
 
 // ---------------------------------------------------------------------------
+// system tray — close-to-tray on X (mission: minimize-to-tray)
+// ---------------------------------------------------------------------------
+
+/// Stable ids of the tray context-menu items (compared in [`poll_tray_action`]).
+const MENU_ID_OPEN: &str = "abrir";
+const MENU_ID_QUIT: &str = "fechar_tudo";
+
+/// Side length of the procedurally generated tray icon (RGBA).
+const TRAY_ICON_SIZE: u32 = 64;
+
+/// What the user requested through the tray icon or its context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrayAction {
+    /// No tray event pending.
+    #[default]
+    None,
+    /// Open (or re-open) the GUI window.
+    Open,
+    /// Quit the whole application (lights off + disconnect + exit).
+    QuitAll,
+}
+
+/// Drain the process-global tray channels and report the requested action.
+///
+/// Called from [`GuiApp::ui`] while the window is visible and from the
+/// hidden wait-loop in `run_gui` while it is closed.  Only one consumer is
+/// active at a time (the GUI polls while visible, `run_gui` polls while
+/// hidden), so there is no contention.  Both channels are backed by static
+/// senders, so `try_recv` only ever yields `Empty` — the `while let Ok`
+/// loops terminate on the first empty drain.
+pub fn poll_tray_action() -> TrayAction {
+    let mut action = TrayAction::None;
+
+    // Context-menu items (stable ids).  "Fechar tudo" wins over anything
+    // else received in the same batch.
+    while let Ok(ev) = MenuEvent::receiver().try_recv() {
+        if ev.id == MENU_ID_QUIT {
+            return TrayAction::QuitAll;
+        }
+        if ev.id == MENU_ID_OPEN {
+            action = TrayAction::Open;
+        }
+    }
+
+    // Tray-icon clicks.  The ksni backend maps left-click -> Activate and
+    // middle-click -> SecondaryActivate, both delivered as `Click` events.
+    // Right-click is handled natively by the StatusNotifier host: it shows
+    // the context menu (whose items arrive as `MenuEvent`s above).
+    while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+        if let TrayIconEvent::Click { button, .. } = ev {
+            if button == MouseButton::Left || button == MouseButton::Middle {
+                action = TrayAction::Open;
+            }
+        }
+    }
+
+    action
+}
+
+/// Create the tray icon with its context menu.  Returns `None` when no
+/// StatusNotifier host is available (the caller then falls back to the old
+/// behaviour: closing the window exits the app).  The returned icon must be
+/// held for as long as the tray should exist — `TrayIcon::drop` removes it.
+pub fn create_tray() -> Option<tray_icon::TrayIcon> {
+    let icon = match Icon::from_rgba(tray_icon_rgba(), TRAY_ICON_SIZE, TRAY_ICON_SIZE) {
+        Ok(i) => i,
+        Err(e) => {
+            error!(error = %e, "tray: invalid icon data");
+            return None;
+        }
+    };
+
+    let menu = Menu::new();
+    for (id, label) in [
+        (MENU_ID_OPEN, "Abrir a interface"),
+        (MENU_ID_QUIT, "Fechar tudo"),
+    ] {
+        if let Err(e) = menu.append(&MenuItem::with_id(id, label, true, None)) {
+            error!(error = %e, "tray: menu append failed");
+        }
+    }
+
+    match TrayIconBuilder::new()
+        .with_icon(icon)
+        .with_tooltip("Ambilight — DX Light")
+        .with_title("Ambilight — DX Light")
+        .with_menu(Box::new(menu))
+        .build()
+    {
+        Ok(tray) => {
+            info!("tray icon registered (StatusNotifier)");
+            Some(tray)
+        }
+        Err(e) => {
+            error!(error = %e, "tray: could not register icon");
+            None
+        }
+    }
+}
+
+/// Procedurally generate the tray icon RGBA buffer: a dark rounded tile
+/// with a gradient ambilight border (mirrors `packaging/ambilight-rs.svg`).
+/// Generated in-code because `Icon::from_path` is Windows-only and the
+/// tray-icon crate pulls in no image decoder.
+fn tray_icon_rgba() -> Vec<u8> {
+    let s = TRAY_ICON_SIZE as i32;
+    let inset = s / 6; // border-ring thickness
+    let mut rgba = vec![0u8; (TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4) as usize];
+
+    for y in 0..s {
+        for x in 0..s {
+            if !rounded_rect_contains(x, y, s, s, s / 5) {
+                continue; // transparent corner
+            }
+            let inner = rounded_rect_contains(
+                x - inset,
+                y - inset,
+                s - 2 * inset,
+                s - 2 * inset,
+                (s - 2 * inset) / 6,
+            );
+            let t = (x + y) as f64 / (2.0 * s as f64);
+            let (r, g, b) = gradient(t);
+            let (r, g, b) = if inner {
+                // Dark screen with a faint gradient tint (like the SVG).
+                blend((20, 21, 28), (r, g, b), 0.22)
+            } else {
+                (r, g, b)
+            };
+            let i = ((y * s + x) * 4) as usize;
+            rgba[i] = r;
+            rgba[i + 1] = g;
+            rgba[i + 2] = b;
+            rgba[i + 3] = 255;
+        }
+    }
+    rgba
+}
+
+/// Rounded-rectangle containment test (used for the tile and the screen).
+fn rounded_rect_contains(x: i32, y: i32, w: i32, h: i32, r: i32) -> bool {
+    let dx = (x - w / 2).abs() - (w / 2 - r);
+    let dy = (y - h / 2).abs() - (h / 2 - r);
+    if dx <= 0 && dy <= 0 {
+        return true;
+    }
+    let ex = dx.max(0) as f64;
+    let ey = dy.max(0) as f64;
+    ex * ex + ey * ey <= (r * r) as f64
+}
+
+/// Three-stop diagonal gradient matching the app icon:
+/// `#ff3b6b` -> `#7c4dff` -> `#00e5ff`.
+fn gradient(t: f64) -> (u8, u8, u8) {
+    let t = t.clamp(0.0, 1.0);
+    let (r1, g1, b1, r2, g2, b2, u) = if t < 0.5 {
+        (255, 59, 107, 124, 77, 255, t * 2.0)
+    } else {
+        (124, 77, 255, 0, 229, 255, (t - 0.5) * 2.0)
+    };
+    (lerp(r1, r2, u), lerp(g1, g2, u), lerp(b1, b2, u))
+}
+
+fn lerp(a: u8, b: u8, t: f64) -> u8 {
+    (a as f64 + (b as f64 - a as f64) * t).round() as u8
+}
+
+fn blend(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
+    (lerp(a.0, b.0, t), lerp(a.1, b.1, t), lerp(a.2, b.2, t))
+}
+
+// ---------------------------------------------------------------------------
 // the eframe app
 // ---------------------------------------------------------------------------
 
 /// The window: one big Liga/Desliga button + status panels.
 struct GuiApp {
     shared: Arc<GuiShared>,
+    /// Test hook (`AMBILIGHT_TEST_CLOSE_MS`): simulated X-close after this
+    /// delay — closes the window WITHOUT setting `quit`, i.e. exactly the
+    /// close-to-tray path.  Used by the live smoke test to drive the
+    /// hidden->reopen cycle without a mouse click.  `None` = off.
+    test_close_after: Option<Duration>,
+    /// Wall-clock time this app instance was created (for the test hook).
+    start: std::time::Instant,
 }
 
 impl GuiApp {
@@ -167,6 +360,23 @@ impl eframe::App for GuiApp {
         // SIGTERM/Ctrl+C handler — close the window on the next repaint.
         if self.shared.quit.load(Ordering::Relaxed) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+
+        // Tray events while the window is visible: "Fechar tudo" quits the
+        // whole app (the next repaint sends Close).  "Abrir"/clicks are
+        // no-ops while visible — Wayland cannot re-focus an existing
+        // surface, and the window is already on screen.
+        if let TrayAction::QuitAll = poll_tray_action() {
+            self.shared.quit.store(true, Ordering::Relaxed);
+        }
+
+        // Test hook: simulated X-close (close-to-tray, no `quit`) after the
+        // configured delay.  Sending Close repeatedly is idempotent — eframe
+        // closes the window on the first one it processes.
+        if let Some(after) = self.test_close_after {
+            if self.start.elapsed() >= after {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
 
         let on = self.shared.on.load(Ordering::Relaxed);
@@ -309,7 +519,8 @@ impl eframe::App for GuiApp {
 }
 
 /// Open the window (blocks until it closes).  Call from the main thread
-/// (winit requires its event loop there).
+/// (winit requires its event loop there).  Safe to call again after it
+/// returns — eframe reuses its thread-local event loop.
 pub fn launch(shared: Arc<GuiShared>) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -320,12 +531,20 @@ pub fn launch(shared: Arc<GuiShared>) -> eframe::Result<()> {
         ..Default::default()
     };
 
+    // Test hook (see `GuiApp::test_close_after`).
+    let test_close_after = std::env::var("AMBILIGHT_TEST_CLOSE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(Duration::from_millis);
+
     eframe::run_native(
         "ambilight-rs",
         options,
         Box::new(move |_cc| {
             Ok(Box::new(GuiApp {
                 shared: shared.clone(),
+                test_close_after,
+                start: std::time::Instant::now(),
             }))
         }),
     )
@@ -501,5 +720,97 @@ pub async fn run(
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounded_rect_contains_center_and_edges_inside_corners_outside() {
+        let w = 64;
+        let h = 64;
+        let r = 13;
+        // Center and edge midpoints are inside.
+        assert!(rounded_rect_contains(32, 32, w, h, r));
+        assert!(rounded_rect_contains(0, 32, w, h, r));
+        assert!(rounded_rect_contains(63, 32, w, h, r));
+        assert!(rounded_rect_contains(32, 0, w, h, r));
+        assert!(rounded_rect_contains(32, 63, w, h, r));
+        // Extreme corners are outside (rounded away).
+        assert!(!rounded_rect_contains(0, 0, w, h, r));
+        assert!(!rounded_rect_contains(63, 0, w, h, r));
+        assert!(!rounded_rect_contains(0, 63, w, h, r));
+        assert!(!rounded_rect_contains(63, 63, w, h, r));
+        // Just outside the box (past the corner arc, which is inclusive).
+        assert!(!rounded_rect_contains(-1, 32, w, h, r));
+        assert!(!rounded_rect_contains(65, 32, w, h, r));
+        assert!(!rounded_rect_contains(32, -1, w, h, r));
+        assert!(!rounded_rect_contains(32, 65, w, h, r));
+    }
+
+    #[test]
+    fn gradient_endpoints_match_app_icon_stops() {
+        // t = 0 -> #ff3b6b
+        let (r, g, b) = gradient(0.0);
+        assert_eq!((r, g, b), (255, 59, 107));
+        // t = 0.5 -> #7c4dff
+        let (r, g, b) = gradient(0.5);
+        assert_eq!((r, g, b), (124, 77, 255));
+        // t = 1 -> #00e5ff
+        let (r, g, b) = gradient(1.0);
+        assert_eq!((r, g, b), (0, 229, 255));
+        // Midpoints are interpolations (strictly between the stops).
+        let (r, ..) = gradient(0.25);
+        assert!(r > 124 && r < 255);
+        let (r, ..) = gradient(0.75);
+        assert!(r > 0 && r < 124);
+        // Out-of-range t is clamped, never panics.
+        assert_eq!(gradient(-1.0), (255, 59, 107));
+        assert_eq!(gradient(2.0), (0, 229, 255));
+    }
+
+    #[test]
+    fn tray_icon_rgba_has_correct_shape_and_transparent_corners() {
+        let rgba = tray_icon_rgba();
+        let n = TRAY_ICON_SIZE as usize;
+        assert_eq!(rgba.len(), n * n * 4);
+
+        let px = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * n + x) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+
+        // Extreme corners are transparent (rounded tile).
+        for &(cx, cy) in &[(0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1)] {
+            assert_eq!(px(cx, cy)[3], 0, "corner ({cx},{cy}) must be transparent");
+        }
+
+        // Center pixel is opaque and dark (the "screen").
+        let c = px(n / 2, n / 2);
+        assert_eq!(c[3], 255);
+        assert!(
+            c[0] < 80 && c[1] < 80 && c[2] < 90,
+            "center must be dark: {c:?}"
+        );
+
+        // Border-ring pixels are opaque and vivid (gradient, not near-black).
+        let edge = px(2, n / 2);
+        assert_eq!(edge[3], 255);
+        let vivid = edge[0].max(edge[1]) as i32 + edge[2] as i32;
+        assert!(vivid > 200, "border pixel must be colorful: {edge:?}");
+    }
+
+    #[test]
+    fn lerp_and_blend_interpolate() {
+        assert_eq!(lerp(0, 100, 0.0), 0);
+        assert_eq!(lerp(0, 100, 1.0), 100);
+        assert_eq!(lerp(0, 100, 0.5), 50);
+        assert_eq!(blend((0, 0, 0), (100, 200, 50), 0.5), (50, 100, 25));
     }
 }

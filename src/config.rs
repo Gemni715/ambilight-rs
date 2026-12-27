@@ -67,12 +67,12 @@ pub struct AppConfig {
 pub struct EnhanceConfig {
     /// `true` (default) = apply enhancement.
     pub enabled: Option<bool>,
-    /// HSV saturation multiplier (default 1.4, clamped 0..3).  `1.0` = off.
+    /// HSV saturation multiplier (default 2.6, clamped 0..3).  `1.0` = off.
     pub saturation: Option<f64>,
-    /// Luminance gamma on the HSV value (default 0.92, clamped 0.2..2).
+    /// Luminance gamma on the HSV value (default 0.82, clamped 0.2..2).
     /// `< 1` brightens midtones; `1.0` = off.
     pub gamma: Option<f64>,
-    /// Dark-tone lift floor (default 28, clamped 0..128).  Colours whose
+    /// Dark-tone lift floor (default 45, clamped 0..128).  Colours whose
     /// brightest channel is below this are scaled up (hue preserved) so dark
     /// scenes stay visible.  `0` = off.
     pub dark_lift: Option<i32>,
@@ -203,9 +203,9 @@ impl Store {
             skip_mouse_frames: c.skip_mouse_frames.unwrap_or(false),
             // NEW stages: safe defaults + clamping (never out of range).
             enhance_enabled: c.enhance.enabled.unwrap_or(true),
-            enhance_saturation: c.enhance.saturation.unwrap_or(1.4).clamp(0.0, 3.0),
-            enhance_gamma: c.enhance.gamma.unwrap_or(0.92).clamp(0.2, 2.0),
-            enhance_dark_lift: c.enhance.dark_lift.unwrap_or(28).clamp(0, 128),
+            enhance_saturation: c.enhance.saturation.unwrap_or(2.6).clamp(0.0, 3.0),
+            enhance_gamma: c.enhance.gamma.unwrap_or(0.82).clamp(0.2, 2.0),
+            enhance_dark_lift: c.enhance.dark_lift.unwrap_or(45).clamp(0, 128),
             temporal_mode: match c.temporal.mode.as_deref() {
                 Some("ring") => TemporalMode::Ring,
                 Some("off") => TemporalMode::Off,
@@ -273,11 +273,11 @@ mod tests {
     #[test]
     fn new_stage_defaults_are_active_and_safe() {
         let s = Store::from_config(&AppConfig::default());
-        // Enhancement ON with the mission defaults.
+        // Enhancement ON with the vivid mission defaults.
         assert!(s.enhance_enabled);
-        assert!((s.enhance_saturation - 1.4).abs() < f64::EPSILON);
-        assert!((s.enhance_gamma - 0.92).abs() < f64::EPSILON);
-        assert_eq!(s.enhance_dark_lift, 28);
+        assert!((s.enhance_saturation - 2.6).abs() < f64::EPSILON);
+        assert!((s.enhance_gamma - 0.82).abs() < f64::EPSILON);
+        assert_eq!(s.enhance_dark_lift, 45);
         // Temporal smoothing: adaptive by default.
         assert_eq!(s.temporal_mode, TemporalMode::Adaptive);
         assert!((s.temporal_base - 0.35).abs() < f64::EPSILON);
