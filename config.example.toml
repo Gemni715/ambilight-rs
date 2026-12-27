@@ -1,0 +1,90 @@
+# ambilight-rs configuration
+#
+# Copy to `config.toml` (next to the binary, or `$XDG_CONFIG_HOME/ambilight-rs/config.toml`)
+# and edit.  Every field is optional; unset fields use the original DX Light
+# defaults.  Run `ambilight-rs print-config` to see the effective values.
+#
+# The top-level keys mirror the Electron `electron-store` keys used by the
+# original app, with the SAME coercion semantics.
+
+# ---------------------------------------------------------------------------
+# Global store values
+# ---------------------------------------------------------------------------
+
+# syncColor — 1 = use the average "sync color" instead of per-region colors,
+# 0 (default) = disabled.  (store key `syncColor`, default 0)
+#sync_color = 0
+
+# syncSaturation — saturation offset applied to captured colors (default 0).
+#sync_saturation = 0
+
+# syncSpeed — extra throttle in ms.  The capture emits at most one frame per
+# `sync_speed + sync_interval` ms, where sync_interval is a fixed 10 ms
+# (the original `finalSyncSpeed = syncSpeed + syncInterval`).  0 (default)
+# means frames are emitted as fast as the ~10 ms interval allows.
+#sync_speed = 0
+
+# isLightCompression — 1 (default) = apply light compression to captured
+# colors; 0 = disable.  NOTE: an explicit 0 is preserved (not treated as unset).
+#is_light_compression = 1
+
+# fpsOptimization — 0 (default) = disabled.
+#fps_optimization = 0
+
+# skipMouseFrames — PORT-ONLY knob (not in the original store).  The original
+# gates its "mouse moving" frame-skip worker on Windows, so on Linux it is
+# effectively false.  Set true to reproduce the Windows behaviour manually.
+#skip_mouse_frames = false
+
+# ---------------------------------------------------------------------------
+# NEW pipeline — mission "APRIMORAMENTO ABSOLUTO"
+#
+# These sections drive the new colour/sampling/temporal stages.  Every field
+# is optional; the defaults below are the values used when unset.  Run
+# `ambilight-rs print-config` to see the effective values.
+# ---------------------------------------------------------------------------
+
+[enhance]
+# Perceptual colour enhancement (mission priority 1).  Hue-preserving; the
+# electrical limit (per-segment channel sum <= 255) is enforced downstream.
+# enabled = true          # true (default) = apply; false = original colours
+# saturation = 1.4        # HSV saturation multiplier (default 1.4, 0..3).  1.0 = off
+# gamma = 0.92            # luminance gamma (default 0.92, 0.2..2).  < 1 brightens midtones
+# dark_lift = 28          # dark-tone floor (default 28, 0..128).  0 = off
+
+[temporal]
+# Adaptive temporal smoothing (mission priority 3).  Fast on large scene
+# changes, smooth on small ones.  Keeps the original `syncMode == 1` gate.
+# mode = "adaptive"       # "adaptive" (default) | "ring" (faithful legacy ring) | "off"
+# base = 0.35             # blend factor for small changes (default 0.35, 0..1)
+# fast = 0.9              # blend factor for scene changes (default 0.9, 0..1)
+# threshold = 64          # max-channel delta mapping to `fast` (default 64, 1..255)
+
+[sampling]
+# Sampling path (mission priorities 1/4).  "border" reads only narrow strips
+# hugging the screen edges (the physical LED positions) directly from the raw
+# frame — no full-frame colour conversion, much lower CPU/memory per frame.
+# mode = "border"         # "border" (default) | "original" (faithful 54790 path)
+# strip = 2               # strip width in downsampled pixels (default 2, 1..10).
+#                         # strip=2 with samplingRate=10 => 20px band at full res
+
+# ---------------------------------------------------------------------------
+# Per-device overrides (matched by device `uuid`)
+#
+# The LIGHT hid/serial hardware does NOT report its geometry (location,
+# installationMethod, wireMap, edgeNumber), so headless users MUST configure
+# these via TOML.  BLE devices report geometry automatically, but it can still
+# be overridden here.
+# ---------------------------------------------------------------------------
+
+#[[devices]]
+#uuid = "9999999999999999"        # device uuid (use `ambilight-rs list-devices` / logs to find it)
+#display_id = "DP-1"              # pin the monitor this device syncs to (default: primary)
+#sync_area = 0                    # 0 = whole screen region per the layout; see original docs
+#sync_mode = 1                    # 1 = ring-average sync (default)
+#is_sync_screen = true            # include this device in the sync loop (default true)
+#location = 1                     # 1..8 — which side the light bar is mounted on
+#installation_method = 0          # installation method id
+#edge_number = 3                  # edge number
+#wire_map = "RGB"                 # "RGB"|"RBG"|"GRB"|"GBR"|"BRG"|"BGR"
+#color_calibration = { r = 255, g = 255, b = 255 }

@@ -1,0 +1,74 @@
+# pacman install hook for ambilight-rs.
+# Runs as root during install/upgrade/remove.  All external tools are guarded
+# with `|| true` so a missing tool never breaks the transaction.
+
+_refresh_caches() {
+    # udev: pick up the Robobloq access rule.
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger >/dev/null 2>&1 || true
+    # freedesktop desktop database + icon cache (some systems lack the pacman
+    # hooks, so refresh them here as well).
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    # KDE Plasma menu cache (ksycoca).  Best effort: as root this rebuilds the
+    # root cache; the logged-in user's menu refreshes on next login or via
+    # `kbuildsycoca6`.  Harmless on non-KDE desktops (tool absent -> skipped).
+    if command -v kbuildsycoca6 >/dev/null 2>&1; then
+        kbuildsycoca6 >/dev/null 2>&1 || true
+    elif command -v kbuildsycoca >/dev/null 2>&1; then
+        kbuildsycoca >/dev/null 2>&1 || true
+    fi
+}
+
+# Best effort (upgrade path): reload the systemd --user unit and restart it for
+# every user with a running systemd --user manager, but ONLY when the unit is
+# enabled — so an upgrade never starts the daemon for users who never enabled
+# it, and an enabled daemon picks up the new binary automatically.
+_reload_user_services() {
+    command -v runuser >/dev/null 2>&1 || return 0
+    local uid uname
+    for uid in $(ls /run/user 2>/dev/null); do
+        uname=$(id -un "$uid" 2>/dev/null) || continue
+        runuser -u "$uname" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+        if runuser -u "$uname" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+            systemctl --user is-enabled ambilight-rs.service >/dev/null 2>&1; then
+            runuser -u "$uname" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+                systemctl --user restart ambilight-rs.service >/dev/null 2>&1 || true
+        fi
+    done
+}
+
+post_install() {
+    _refresh_caches
+    cat <<'EOF'
+:: ambilight-rs instalado.
+::   * Regras udev recarregadas; cache de menu/icones atualizado.
+::   * O app aparece no menu de aplicativos como "Ambilight (DX Light)".
+::     Se nao aparecer de imediato, faca logout/login ou rode:  kbuildsycoca6
+::   * Se a luz USB nao for detectada (id 040404), entre no grupo de acesso:
+::       sudo usermod -aG input $USER
+::     e faca logout/login (a sessao so herda o grupo no proximo login).
+::   * Execução:
+::       ambilight-rs          # GUI (Liga/Desliga)
+::       ambilight-rs run      # headless (sem janela)
+::   * Execução permanente em segundo plano (recomendado):
+::       systemctl --user enable --now ambilight-rs.service
+::     Logs:  journalctl --user -u ambilight-rs -f
+::     (no primeiro início o portal pode pedir confirmação de captura)
+EOF
+}
+
+post_upgrade() {
+    _refresh_caches
+    _reload_user_services
+    cat <<'EOF'
+:: ambilight-rs atualizado.
+::   * Serviço systemd --user recarregado/reiniciado (se habilitado).
+EOF
+}
+
+post_remove() {
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+}

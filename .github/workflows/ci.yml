@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: cargo test (Arch container)
+    runs-on: ubuntu-latest
+    # Same distribution family as the target platform (Arch/CachyOS): the
+    # toolchain + runtime libraries mirror a real install exactly.
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain + build deps
+        # rust provides cargo+rustc (Arch has no separate cargo package).
+        # clang provides libclang.so (pipewire-sys build.rs uses bindgen).
+        # libpipewire provides headers, libpipewire-0.3.so and the .pc file
+        # (system-deps/pkg-config probe).  pkgconf ships with base-devel.
+        run: |
+          pacman -Syu --noconfirm rust clang libpipewire pkgconf
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Release build (smoke)
+        run: cargo build --release --locked

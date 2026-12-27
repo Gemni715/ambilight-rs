@@ -1,0 +1,568 @@
+# ambilight-rs
+
+A native **Rust** port of the **Ambilight / Sincronizar** feature of the
+**DX Light** app (Robobloq *quiklight*), targeting **Arch Linux / CachyOS** on
+**Wayland** — no Electron, no X11/XWayland.
+
+The original is a Windows Electron app that captures the screen (via a native
+addon) and pushes per-region colors to Robobloq light bars over USB HID /
+serial / a BLE dongle. This port reproduces that pipeline natively:
+
+* **Screen capture** — XDG Desktop Portal `ScreenCast` + PipeWire (all monitors,
+  cursor hidden), downsampled and throttled exactly like the original worker.
+* **Device protocols** — faithful re-implementation of the original packet
+  builders, transports and device classes (USB HID light, CDC serial light,
+  BLE, and the BLE dongle with its children poller).
+* **Sync engine** — exact port of the original per-frame color pipeline
+  (grid sampling, layout, low-light, ring-average, black-edge removal,
+  chunked writes, semver-gated `setSyncScreen`).
+
+Since **v0.2.0** the port adds the *APRIMORAMENTO ABSOLUTO* pipeline stages
+(see [New pipeline](#new-pipeline--aprimoreamento-absoluto-v020)): perceptual
+colour enhancement, adaptive temporal smoothing, narrow-border sampling, a
+latest-wins frame queue, a systemd --user service with crash recovery, and a
+single-instance lock.
+
+Only the Ambilight/Sync feature was ported — not the whole app.
+
+---
+
+## Requirements
+
+| Purpose | Package (Arch/CachyOS) | Needed for |
+|---|---|---|
+| Rust toolchain | `rustup` (or `rust` + `cargo`) | building |
+| C linker / pkg-config | `base-devel` (`gcc`, `pkgconf`) | building |
+| PipeWire runtime | `pipewire` (+ `libpipewire`) | building **and** runtime |
+| PipeWire session | `wireplumber` **or** `pipewire-pulse` | runtime |
+| Screen-cast portal | `xdg-desktop-portal` + your DE backend (`xdg-desktop-portal-kde` for KDE, `-gtk` for GNOME, `-wlr` for wlroots) | runtime |
+| D-Bus | `dbus` | runtime |
+| Serial (libudev) | `systemd-libs` (base) | building + serial devices |
+
+> `pipewire` ships both `libpipewire-0.3.so.0` and the unversioned
+> `libpipewire-0.3.so` linker symlink, so **no separate `-dev` package is
+> required**. `systemd-libs` ships `libudev.pc`/`libudev.so`.
+
+### Install dependencies
+
+On a default Arch/CachyOS desktop most of these are already present. To be
+safe:
+
+```bash
+sudo pacman -S --needed rustup base-devel pipewire wireplumber \
+    xdg-desktop-portal xdg-desktop-portal-kde dbus
+```
+
+(Replace `xdg-desktop-portal-kde` with `xdg-desktop-portal-gnome`,
+`xdg-desktop-portal-wlroots`, etc. to match your desktop environment.)
+
+Then make sure the PipeWire user services are running (they normally start with
+the desktop session):
+
+```bash
+systemctl --user status pipewire wireplumber   # or pipewire-pulse
+```
+
+And install Rust if you don't have it:
+
+```bash
+rustup install stable
+```
+
+---
+
+## Build
+
+```bash
+cd ambilight-rs
+cargo build --release
+```
+
+The binary is `target/release/ambilight-rs` (~24 MB with the GUI stack, LTO +
+stripped).
+
+Run the test suite (115 unit tests, all protocol/sampling/semver behaviour
+verified against the original JavaScript, plus the new colour/temporal/
+sampling stages):
+
+```bash
+cargo test
+```
+
+---
+
+## Arch package (pacman)
+
+A `PKGBUILD` is included that builds everything into a native Arch package
+(binary, udev rules, desktop entry, icon and docs):
+
+```bash
+cd ambilight-rs
+makepkg -sf          # produces ambilight-rs-0.2.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.0-1-x86_64.pkg.tar.zst
+```
+
+`makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
+are incremental (seconds); a cold build takes a few minutes (LTO).
+`makedepends` is `cargo` — the `rustup` package provides it on CachyOS; on
+stock Arch, `makepkg -s` pulls `cargo` from the repos.
+
+What the package installs:
+
+| Path | Contents |
+|---|---|
+| `/usr/bin/ambilight-rs` | the binary (GUI default, `run` headless) |
+| `/usr/lib/udev/rules.d/99-robobloq.rules` | device access rules (post-install script reloads + triggers udev) |
+| `/usr/share/applications/ambilight-rs.desktop` + icon | "Ambilight (DX Light)" entry in the application menu |
+| `/usr/share/doc/ambilight-rs/` | README + `config.example.toml` |
+| `/usr/share/licenses/ambilight-rs/LICENSE` | MIT license |
+
+Runtime dependencies are declared (`pipewire`, `wayland`,
+`vulkan-icd-loader`, `xdg-desktop-portal`); desktop-specific portal frontends
+and GPU Vulkan ICD drivers are optional dependencies. After installing, launch
+it from the **application menu** as *“Ambilight (DX Light)”* (press the Meta/
+Windows key and type “Ambilight”), or from a terminal with `ambilight-rs`.
+
+> If the menu entry does not show up right after installing, refresh the desktop
+> database and the KDE menu cache, or simply log out / back in:
+> `update-desktop-database -q /usr/share/applications && kbuildsycoca6`
+> (the package's post-install script already attempts both).
+
+> **CachyOS note:** `makepkg` exports `CFLAGS` containing `-flto=auto`. The
+> Rust `cc` crate (used by `libspa-sys`/`pipewire-sys` to compile their C
+> wrappers) appends it to every C compilation, producing GCC *GIMPLE* objects
+> that `rust-lld` cannot link — the final link fails with
+> `undefined symbol: spa_format_parse_libspa_rs`. The PKGBUILD therefore
+> unsets `CFLAGS`/`CXXFLAGS`/`LDFLAGS` for the cargo invocations; `RUSTFLAGS`
+> (`-C opt-level=3 -C target-cpu=native`) is kept.
+
+---
+
+## Device permissions (udev)
+
+The Robobloq USB devices appear as `/dev/hidrawN` (HID) and/or `/dev/ttyACMN`
+(serial). On this machine they are `root:input` mode `660` and the regular user
+is **not** in the `input` group, so `open()` fails with `EACCES` and the light
+registers as `id=040404` (`unknown_device`) — the sync engine then skips it and
+the light never responds to Liga/Desliga.
+
+Install the udev rule and grant group access (the reliable fix — `TAG+="uaccess"`
+alone is often not applied, e.g. when logind ACLs are disabled system-wide):
+
+```bash
+sudo cp udev/99-robobloq.rules /etc/udev/rules.d/99-robobloq.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+sudo usermod -aG input,uucp $USER    # then log out / back in
+```
+
+> If you installed the **pacman package** (previous section), the udev rule is
+> already in `/usr/lib/udev/rules.d/` and the post-install script reloaded and
+> triggered udev for you — you only need the `usermod -aG input,uucp $USER`
+> step (and a re-login) if `uaccess` is not enough for your setup.
+
+Existing shell sessions do **not** pick up the new group until you log out /
+back in (or run the app via `sudo -iu $USER`, which starts a fresh login shell
+with the updated groups). This is the most common gotcha: if you run
+`usermod -aG input` and then immediately launch the app from the *same* session,
+the session still has the old group set and `open()` keeps failing with `EACCES`
+→ `id=040404`. **Log out and back in** (or open a new login session) so the
+session picks up the `input` group.
+
+> **Do not run the app with plain `sudo`.** Under `sudo` the device opens fine
+> (root), but the screen-capture side breaks: `XDG_RUNTIME_DIR` / the D-Bus
+> session bus resolve to root's (`/run/user/0`), which has no PipeWire/portal
+> bus, so capture fails with `failed to connect to unix:path=/run/user/0/bus`.
+> Run it as your normal user (after the re-login). If you ever need a root shell
+> for testing, use `sudo -iu $USER` with `XDG_RUNTIME_DIR=/run/user/1000` and
+> `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus` exported.
+
+> **Note on `uaccess`:** on some systems (verified on this CachyOS install) the
+> `TAG+="uaccess"` ACL is applied to `/dev/snd/*` but **not** to `/dev/hidrawN`,
+> even though the udev database carries the `uaccess` tag. A manual
+> `setfacl -m u:$USER:rw /dev/hidraw0` works, but it is lost on replug/reboot.
+> The `input`-group route above is therefore the reliable fix.
+
+You can verify access without root:
+
+```bash
+python3 -c "import os; os.open('/dev/hidraw0', os.O_RDWR); print('OK')"
+```
+
+Symptoms and hints built into the app:
+
+* The GUI shows `⚠ 040404: dispositivo não lido — permissoes?` under the device
+  when the id is the fallback value.
+* The log warns `device unreadable (id 040404) — hidraw blocked (permission);
+  sync will skip it. Fix: sudo usermod -aG input $USER, then log out / back in
+  (or run newgrp input for the current shell)` at registration.
+
+Covered VID:PID pairs:
+
+| Device | VID:PID | Subsystem |
+|---|---|---|
+| LIGHT (USB HID) | `1a86:fe07` | hidraw |
+| CDC (serial light) | `1a86:fe0c` | tty |
+| KEYBOARD | `145f:0339` | hidraw |
+| MOUSE | `145f:0377` | hidraw |
+| BLE | `ff1a:5555` | hidraw |
+| DONGLE | `ff1a:5646` | hidraw |
+
+---
+
+## Run
+
+### GUI (default)
+
+With no subcommand (or `gui`), the app opens a native **egui** window
+(pure Rust — wgpu/Wayland, no Electron/web stack):
+
+```bash
+./target/release/ambilight-rs          # opens the GUI
+./target/release/ambilight-rs gui      # same
+```
+
+The window has a single **Liga / Desliga** button (Enter or Space also toggle):
+
+* **Liga** — starts the screen-capture session (the portal may show its
+  screen-selection dialog the first time), turns the sync engine on, and sends
+  `setSyncScreenStatus(true)` to BLE/dongle devices.
+* **Desliga** — turns the sync engine off (frames are dropped) and sends
+  `setSyncScreenStatus(false)` / `turnOffLight()` to the devices.
+
+The capture session stays alive across toggles (the portal is not re-prompted);
+only the sync gate flips. The status panels show the capture state, the
+monitors, the connected devices and a frame counter.
+
+### Headless
+
+```bash
+# Capture the screen and sync all connected devices until Ctrl+C.
+./target/release/ambilight-rs run
+
+# List the detected Robobloq devices (no portal dialog).
+./target/release/ambilight-rs list-devices
+
+# List monitors via portal metadata only (no PipeWire capture).
+./target/release/ambilight-rs list-monitors
+
+# Show the effective configuration.
+./target/release/ambilight-rs print-config
+
+# Use a specific config file.
+./target/release/ambilight-rs --config /path/to/config.toml
+```
+
+To inspect what the screencast portal actually returns on your session (useful
+for debugging `displayId`/monitor detection), run the bundled probe:
+
+```bash
+cargo run --example probe_portal
+```
+
+On first run the **portal will show a screen-selection dialog** (standard XDG
+behavior — the dialog appears during the `Start` call). Choose *"Multiple
+monitors"* / the screens you want and confirm. The selection is then used for
+capture.
+
+Stop with `Ctrl+C` (or send `SIGTERM` — both shut down gracefully: the lights
+are turned off and the devices disconnected before exit).
+
+### systemd --user service (permanent background operation)
+
+For hands-off operation — autostart at login, crash recovery, clean shutdown —
+enable the packaged user service:
+
+```bash
+systemctl --user enable --now ambilight-rs.service
+```
+
+* **Autostart**: `WantedBy=graphical-session.target` — starts with your desktop
+  session (the portal handshake needs a live session).
+* **Crash recovery**: `Restart=on-failure` with a 2 s backoff; verified —
+  `kill -9` on the daemon is restarted automatically by systemd.
+* **Single instance**: the daemon takes a `flock` on
+  `$XDG_RUNTIME_DIR/ambilight-rs.lock`; a second `run`/GUI instance prints
+  *"outra instância do ambilight-rs já está em execução"* and exits, so the
+  service and a manual launch never drive the same device twice.
+* **Logs**: `journalctl --user -u ambilight-rs -f`.
+* **Stop/update**: `systemctl --user stop ambilight-rs` sends SIGTERM (graceful,
+  lights off). Package upgrades reload the unit and restart it automatically
+  when enabled (post-install hook).
+
+> On the **first** start the XDG portal shows its screen-selection dialog —
+> confirm it once. The request uses `PersistMode::ExplicitlyRevoked`, so the
+> choice is remembered: later starts (service restarts, crash recovery, next
+> login, GUI) are approved automatically, with no dialog, until you revoke the
+> permission (System Settings → Applications → Screen Sharing / portal reset).
+
+### Diagnostic logs
+
+The app logs the pipeline's health at `info` level so you can confirm it is
+working (no extra flags needed):
+
+* `monitor display_id=… primary=… size=…` — a monitor was detected.
+* `pipewire capture stream connected` / `capture buffer received` — screen
+  capture is streaming frames.
+* `capture frame emitted` — a throttled combined frame was sent to the sync
+  engine.
+* `sync runner received frame` — the sync engine received frames.
+* `device registered` / `device connected` — a light was found and connected.
+
+If `device connected … version=4.4.4 lamps_amount=4 id=040404` appears but the
+hidraw device is `root:root 600`, the device is being read through the
+transport's **default `50×0x04` fallback buffer** (see *Known limitations*), so
+the sync engine treats it as `unknown_device` and skips it until the udev rule
+above is installed.
+
+To see more detail: `RUST_LOG=debug ./target/release/ambilight-rs`.
+
+---
+
+## Configuration
+
+Copy `config.example.toml` to `config.toml` (next to the binary, or
+`$XDG_CONFIG_HOME/ambilight-rs/config.toml`) and edit. Every field is optional;
+unset fields use the original DX Light defaults. `ambilight-rs print-config`
+shows the effective values.
+
+Top-level keys mirror the Electron `electron-store` keys with the same
+coercion semantics (`syncColor`, `syncSaturation`, `syncSpeed`,
+`isLightCompression`, `fpsOptimization`). Per-device overrides (matched by
+`uuid`) can pin `displayId`, `syncArea`, `syncMode`, `isSyncScreen`,
+`colorCalibration`, and — importantly for USB HID/serial lights — the geometry
+(`location`, `installationMethod`, `wireMap`, `edgeNumber`) that the hardware
+does not report (see *Deviations*).
+
+Since v0.2.0 there are three additional optional sections — `[enhance]`,
+`[temporal]` and `[sampling]` (see *New pipeline* and `config.example.toml`).
+
+---
+
+## New pipeline — *APRIMORAMENTO ABSOLUTO* (v0.2.0)
+
+The original per-frame pipeline is preserved end-to-end; v0.2.0 inserts three
+optional, config-selected stages and hardens background operation. All stages
+are **on by default** with conservative, clamped values; set `[enhance]
+enabled = false` / `[temporal] mode = "off"` / `[sampling] mode = "original"`
+to fall back to the faithful original behaviour at any point.
+
+### 1. Perceptual colour enhancement (`[enhance]`, priority 1)
+
+Applied **after** the device's colour calibration, before temporal smoothing:
+
+* **Dark-tone lift** (`dark_lift`, default 28): raises the floor of dark tones
+  so shadow detail becomes visible on the LEDs without touching bright areas.
+* **Perceptual saturation** (`saturation`, default 1.4): HSV saturation
+  multiplier — hue is preserved exactly, colours become vivid without washing
+  out.
+* **Luminance gamma** (`gamma`, default 0.92): subtle midtone brightening.
+
+The electrical limit is respected downstream (per-segment channel sums are
+clamped by the existing protocol code), and every value is clamped to a safe
+range (saturation 0..3, gamma 0.2..2, dark_lift 0..128).
+
+### 2. Adaptive temporal smoothing (`[temporal]`, priority 3)
+
+Replaces the original 10-frame linear ring average **inside the same
+`syncMode == 1` gate** (device default `syncMode = 1`, so it runs):
+
+* Small changes → smooth exponential blend (`base`, default 0.35) — flicker
+  and noise are damped.
+* Large scene changes → fast blend (`fast`, default 0.9) once the max-channel
+  delta exceeds `threshold` (default 64) — transitions stay snappy.
+* `mode = "ring"` restores the faithful legacy ring average; `"off"` disables
+  temporal smoothing entirely.
+
+### 3. Narrow-border sampling (`[sampling]`, priorities 1/4)
+
+The layout only consumes the **border** cells of the colour grid (the physical
+LED positions around the screen). The original converted the whole downsampled
+frame into a `Vec<Color>` (~500 KB/frame at 1080p) and then sampled four
+regions. The border sampler instead reads the raw RGB triples **directly**:
+
+* Border cells sample a narrow strip hugging the corresponding screen edge
+  (`strip`, default 2 → a 20 px band at full resolution with the default
+  `samplingRate = 10`) — exactly where the LED sits.
+* Interior cells sample their block centre (what the average/black-edge
+  removal need).
+* No full-frame colour conversion → much lower CPU and memory per frame.
+
+Applies only to the HID/serial light path with `syncArea == 0`; keyboard/mouse
+product types and `syncArea != 0` devices keep the faithful four-way sampling
+(their whole-grid semantics differ). The capture stage still receives full
+frames from the portal (PipeWire delivers what it delivers) — the saving is in
+post-processing, not capture.
+
+### 4. Latest-wins frame queue (priority 2)
+
+The original `De()` queues every frame and processes one backlog frame per
+received message; when the device write is slower than the frame rate the
+display lags further behind. The port now drains the channel to the **newest**
+frame on each message (stale backlog dropped). The LED strip always shows
+(near-)current content; the `breaking` drop semantics and the Liga/Desliga
+gate are unchanged.
+
+### 5. Background operation hardening (priorities 6/8)
+
+* **systemd --user service** with autostart + `Restart=on-failure` (see above).
+* **Single-instance `flock`** (`$XDG_RUNTIME_DIR/ambilight-rs.lock`, released
+  by the kernel even on crash).
+* **SIGTERM/SIGINT graceful shutdown** — headless turns the lights off and
+  disconnects (`Be()` analogue); the GUI closes its window on the next repaint.
+* **Config path fallback** — `$HOME/.config/ambilight-rs/config.toml` is used
+  when `XDG_CONFIG_HOME` is unset (systemd --user services).
+* **Portal persistence** — `PersistMode::ExplicitlyRevoked`: confirm the
+  screen-selection dialog once; later starts are approved automatically.
+
+---
+
+## Verified on real hardware
+
+This port was run end-to-end on an actual **KDE Wayland** session (KWin 6,
+PipeWire 1.6, `xdg-desktop-portal-kde`) with a **ROBOBLOQ USB HID light**
+(`1a86:fe07`) attached:
+
+* The portal screen-selection dialog appeared and the chosen monitor was
+  detected (`display_id=DP-1`, `1920×1080`, primary).
+* The PipeWire capture stream negotiated a raw-video format and streamed frames
+  continuously (hundreds of buffers per minute at the screen's refresh rate).
+* The throttled combined frames reached the sync engine (`sync runner received
+  frame`), matching the capture rate.
+* The light device was discovered and connected through the original
+  `autoConnect` retry logic.
+* With the hidraw node still `root:root 600` (no udev rule yet), the device came
+  up as `id=040404` (`unknown_device`) via the transport's default fallback
+  buffer and the sync engine faithfully skipped it — exactly the original's
+  behavior for an unresponsive device. Installing the udev rule and reconnecting
+  makes the real device respond and the light sync.
+
+### v0.2.0 verification (KDE Wayland, same hardware)
+
+* **New pipeline live**: headless `run` with the default config (enhance ON,
+  adaptive temporal smoothing, border sampling) — capture streamed 1400+
+  buffers, the sync engine processed 1400 frames (`dropped=0`, the latest-wins
+  queue never needed to discard a backlog because the device write keeps up),
+  and the light (`000603`, v1.9.4, 54 lamps) stayed connected with **zero
+  errors**.
+* **systemd --user service**: `enable --now` → active; autostart wired to
+  `graphical-session.target`; `kill -9` on the daemon → restarted automatically
+  (crash recovery verified); `systemctl --user stop` → graceful SIGTERM exit
+  ("shutting down", lights off).
+* **Single instance**: launching a second instance while the service runs
+  prints *"outra instância do ambilight-rs já está em execução — encerrando."*
+  and exits (flock verified).
+* **SIGTERM shutdown**: graceful exit verified both headless and via systemd.
+
+---
+
+## How it maps to the original
+
+| Rust module | Original JS module(s) | Role |
+|---|---|---|
+| `src/capture` | native addon `getMonitors()` + worker | portal + PipeWire capture, EDID/sysfs monitors |
+| `src/sync` | `90337` (`T/O/R/P/k/A`) + `De()`/`Fe()` | per-frame sync engine, dongle poller |
+| `src/device/connect` | `96439` ConnectSingleton, `64025` ConnManager, `70112` dongle children | discovery + autoConnect |
+| `src/device/{hid,serial,ble,dongle}` | `51545`, `51070`, `73914`, `57069` | device classes |
+| `src/device/discovery` | node-hid / node-serialport enumeration | sysfs enumeration |
+| `src/transport/{hid,hidrb,serial}` | `5786`, `55883`, `5503` | transports (exact read/write quirks) |
+| `src/protocol/{usb,rb,kb}` | `60895`, `62564`, KB protocol | packet builders + shared PacketId |
+| `src/color/*` | `54790`, `79539`, `32071`, `42127`, … | grid/sampling/layout/lowlight/ring + NEW `enhance`/`temporal`/`border` stages |
+| `src/catalog` | `88632` + `catalog.json` | device catalog (109 entries) |
+| `src/semver` | `84154` + `29783` | version compare |
+| `src/verify` | HID activation-code HMAC | keyboard/mouse verify |
+| `src/config` | `81687` electron-store | TOML config + defaults |
+
+### Protocol verification (REA study cycle)
+
+All 25 original JS modules were extracted from `app.asar` and analyzed with
+REA (complete 25/25 coverage), then cross-checked against the physical device:
+
+* `5786` transport: `node-hid` (`HIDAsync.open`), writes prefixed with `0x00`
+  (report ID), chunked to 64 bytes, `sleep(200)`, response matched on byte 3,
+  default `50×0x04` — ported byte-for-byte. The bundled `node-hid` README
+  confirms the `0x00` first-byte convention ("if your device does NOT use
+  numbered reports, set the first byte to 0x00"), so the Linux hidraw path is
+  wire-identical.
+* Device report descriptor (`1a86:fe07` interface 0): vendor page `0xFF00`,
+  **64-byte input and output reports, no report ID item** — consistent with the
+  `0x00`-prefix convention above.
+* `51545`: `id=040404` is the default-buffer fallback (bytes 5–7 of `50×0x04`);
+  `turnOffLight` and `setSyncScreenStatus` (light = noop) ported exactly.
+* `90337`: `if("040404"===f) return;` skips the whole sync pass — ported.
+* `96439` autoConnect: up to 3 retries while `id=040404` (disconnect / 300 ms /
+  reconnect / 100 ms / re-read), store-fallback `setDeviceInfo` only for HID
+  devices with version `<1.7.3` whose id is **not** in the catalog — ported.
+* `88632` catalog: `040404 = unknown_device` present (109 entries).
+
+---
+
+## Documented deviations
+
+These are deliberate, behavior-preserving choices where the original relied on
+Windows-only behavior or an unreadable native addon:
+
+1. **`isPrimary`** — the portal does not expose an explicit "primary" flag; the
+   stream whose position is `(0,0)` is treated as primary (unique), otherwise
+   the first stream. (`kscreen-doctor -j` `priority` is not used.)
+2. **`displayId`** — resolved from the portal source `mapping_id` first (e.g.
+   `"DP-1"`), then `id`, then `pipewire_serial`, then index.
+3. **`aspectRatio`** — computed from pixel width/height (the original addon's
+   physical-size source is a binary we cannot read; same numeric result for real
+   monitors).
+4. **Capture downsampling** — the native addon's exact downsampling is a binary;
+   the port uses stride downsampling by `samplingRate` (math-verified equivalent).
+5. **`isSyncScreen`** — the original gates devices on a UI toggle; the headless
+   port defaults it to `true` (TOML-overridable) so Ambilight works out of the box.
+6. **Geometry for USB lights** — HID/serial lights do not report
+   `location/installationMethod/wireMap/edgeNumber`; configure them via TOML
+   (BLE devices report geometry automatically).
+7. **`skipMouseFrames`** — the original's mouse-worker is gated on Windows, so
+   it is inert on Linux; exposed as a TOML flag (default `false`).
+8. **Hotplug** — node-usb-detection is replaced by a 500 ms poll of the device
+   list with a 1500 ms debounce before `autoConnect`, and dongle-detach removes
+   all BLE devices (same observable behavior).
+9. **Per-frame error handling** — the original lets an unhandled rejection crash
+   the frame; the port logs and continues (more robust across hotplug).
+10. **GUI device-registration timing** — the original app always has monitors
+    when a device registers (Windows enumerates them at startup), so every
+    device gets a real `displayId` immediately.  The GUI registers devices at
+    launch — *before* the capture session exists — so each device resolves to an
+    empty `displayId`.  Once the capture starts (first Liga) the port re-resolves
+    all `displayId`s against the now-known monitors
+    (`DeviceRegistrar::refresh_display_ids`), restoring the original's effective
+    state; without this the sync engine's per-frame monitor filter is empty and
+    every frame fails with "no primary monitor".
+11. **Latest-wins frame queue** (v0.2.0) — the original `De()` pushes every
+    frame into a `VecDeque` and processes one backlog frame per received
+    message; under a slow device write the stale backlog makes the display lag
+    further behind.  The port drains the channel to the newest frame each time
+    (stale frames dropped).  The `breaking` drop semantics and the Liga/
+    Desliga gate are unchanged.
+
+---
+
+## Known limitations
+
+* The **portal selection dialog** must be confirmed by the user on the first
+  run (standard XDG behavior). Since v0.2.0 the request uses
+  `PersistMode::ExplicitlyRevoked`, so the confirmed choice is remembered and
+  later starts (service, crash recovery, GUI) are approved automatically —
+  revoke it in the system's screen-sharing settings if you ever need to change
+  the selection.
+* **hidraw/serial permissions** require the udev rule and `input`/`uucp` group
+  membership above (or root). Until then the USB light opens through the
+  transport's default fallback buffer and registers as `id=040404`
+  (`unknown_device`), which the sync engine skips — the same behavior the
+  original shows for a device that does not answer. The GUI flags this case
+  explicitly. After `usermod -aG input,uucp $USER` you must **log out / back in**
+  for the session to pick up the group; the same session keeps failing with
+  `EACCES`. Plain `sudo` is not a workaround (see *Device permissions*).
+* Only devices with a supported VID:PID are detected; BLE lights are reached
+  through the dongle's children list.
+
+---
+
+## License
+
+MIT (matching the original DX Light `LICENSE`).

@@ -1,0 +1,102 @@
+name: Release
+
+# Automated releases (mission priority 9): push a tag `v*` and this workflow
+# builds, in an Arch container (same distribution family as the target
+# platform), a portable Linux binary + the Arch package + SHA-256 checksums,
+# and publishes them as a GitHub release with notes taken from CHANGELOG.md.
+#
+# The repository is PRIVATE; the releases are the public distribution surface
+# (anyone can download the assets; only the source is private).
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: build + publish
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain + build deps
+        # rust provides cargo+rustc (Arch has no separate cargo package).
+        # clang provides libclang.so (pipewire-sys build.rs uses bindgen).
+        # libpipewire provides headers, libpipewire-0.3.so and the .pc file.
+        # fakeroot is required by makepkg; jq drives the GitHub API calls.
+        run: |
+          pacman -Syu --noconfirm rust clang libpipewire pkgconf fakeroot jq
+
+      - name: Build portable Linux binary
+        # No RUSTFLAGS override -> baseline x86-64 (runs on any x86-64 CPU);
+        # the release profile already enables LTO + strip.
+        run: |
+          cargo build --release --locked
+          ver="${GITHUB_REF_NAME#v}"
+          tar -czf "ambilight-rs-${ver}-linux-x86_64.tar.gz" \
+              -C target/release ambilight-rs
+
+      - name: Build Arch package
+        # makepkg refuses to run as root without fakeroot setup, so build as
+        # a non-root user.  /etc/makepkg.conf.d/rust.conf (shipped by pacman)
+        # sets target-cpu=native; the zz- drop-in below (sourced after it, in
+        # alphabetical order) pins a portable x86-64-v2 for the distributed
+        # package instead.
+        #
+        # --nodeps: the build container intentionally carries ONLY the
+        # toolchain (rust/clang/libpipewire).  The runtime depends declared in
+        # the PKGBUILD (pipewire, wayland, vulkan-icd-loader,
+        # xdg-desktop-portal) are pulled by pacman when the END USER installs
+        # the package, so we skip makepkg's dependency resolution here.  It
+        # would otherwise try to install them and also trip on the bare
+        # 'cargo' makedep (Arch ships cargo inside the 'rust' package).
+        run: |
+          printf 'RUSTFLAGS="-C opt-level=3 -C target-cpu=x86-64-v2"\n' \
+              > /etc/makepkg.conf.d/zz-portable.conf
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -c "cd '$GITHUB_WORKSPACE' && makepkg -f --noconfirm --nodeps"
+
+      - name: Generate checksums
+        run: |
+          sha256sum ambilight-rs-*-linux-x86_64.tar.gz *.pkg.tar.zst > sha256sums.txt
+          cat sha256sums.txt
+
+      - name: Extract release notes from CHANGELOG
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v p="## [$ver]" 'index($0,p)==1{found=1;next} /^## \[/{if(found)exit} found' \
+              CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+              printf 'ambilight-rs %s\n' "$ver" > release-notes.md
+          fi
+
+      - name: Create GitHub release + upload assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          jq -n --arg tag "$GITHUB_REF_NAME" \
+                --arg name "ambilight-rs $ver" \
+                --rawfile body release-notes.md \
+                '{tag_name: $tag, name: $name, body: $body}' > release.json
+          upload_url=$(curl -sf -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$api/releases" \
+              -d @release.json | jq -r .upload_url | sed 's/{?name,label}//')
+          for f in ambilight-rs-*-linux-x86_64.tar.gz *.pkg.tar.zst sha256sums.txt; do
+              curl -sf -X POST \
+                  -H "Authorization: Bearer $GH_TOKEN" \
+                  -H "Content-Type: application/octet-stream" \
+                  --data-binary @"$f" \
+                  "$upload_url?name=$f" > /dev/null
+              echo "uploaded $f"
+          done

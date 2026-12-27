@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Ambilight (DX Light)
+GenericName=Screen color sync
+Name[pt]=Ambilight (DX Light)
+GenericName[pt]=Sincronização de cores da tela
+Comment=Sync Robobloq lights with the colors on your screen (Wayland)
+Comment[pt]=Sincroniza as luzes Robobloq com as cores da sua tela (Wayland)
+Exec=ambilight-rs
+Icon=ambilight-rs
+Terminal=false
+Categories=Utility;
+Keywords=ambilight;robobloq;dxlight;sync;light;led;backlight;
+StartupNotify=true

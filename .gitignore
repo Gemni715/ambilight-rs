@@ -1,0 +1,13 @@
+# Rust build artifacts
+/target/
+
+# Arch package build output (makepkg creates pkg/ during the build; the
+# transient src/ extraction dir is empty because source=() is empty, so it
+# is not ignored — the Rust sources live in src/ too).
+/pkg/
+*.pkg.tar.zst
+*.pkg.tar.zst.sig
+
+# Editor / OS droppings
+*.swp
+.DS_Store

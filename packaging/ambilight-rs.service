@@ -1,0 +1,23 @@
+[Unit]
+Description=DX Light Ambilight (Robobloq quiklight) screen-sync daemon
+Documentation=https://github.com/m1uryci0/ambilight-rs
+# Start once the desktop session is up — the XDG portal screen-capture
+# handshake needs a live session (KWin + xdg-desktop-portal).
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ambilight-rs run
+# Crash recovery (mission priority 6): restart on failure with a 2 s backoff.
+# The daemon handles SIGTERM gracefully (lights off, devices disconnected),
+# so restarts are clean.
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+# Logs go to the journal; inspect with:
+#   journalctl --user -u ambilight-rs -f
+# NOTE: on the FIRST start the XDG portal may show a screen-capture consent
+# dialog — confirm it once (KDE can remember the choice).
+
+[Install]
+WantedBy=graphical-session.target

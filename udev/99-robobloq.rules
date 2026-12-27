@@ -1,0 +1,32 @@
+# Robobloq quiklight (DX Light) USB devices — udev access rules.
+#
+# Install (as root):
+#   sudo cp udev/99-robobloq.rules /etc/udev/rules.d/99-robobloq.rules
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger
+# (or simply unplug/replug the device)
+#
+# Two mechanisms are used together:
+#   * MODE=0660 + GROUP=input|uucp  — classic group-based access.
+#   * TAG+="uaccess"                — modern ACL: grants read/write to the user
+#     of the active graphical session, no group membership or re-login needed.
+#
+# If `uaccess` is not enough for your setup, also add yourself to the groups:
+#   sudo usermod -aG input,uucp $USER
+# and log out / back in.
+
+# ---- USB HID devices (hidraw) --------------------------------------------
+# LIGHT  1a86:fe07  (ROBOBLOQ USBHID, interface 0)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="fe07", MODE="0660", GROUP="input", TAG+="uaccess"
+# KEYBOARD  145f:0339
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="145f", ATTRS{idProduct}=="0339", MODE="0660", GROUP="input", TAG+="uaccess"
+# MOUSE  145f:0377
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="145f", ATTRS{idProduct}=="0377", MODE="0660", GROUP="input", TAG+="uaccess"
+# BLE  ff1a:5555
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="ff1a", ATTRS{idProduct}=="5555", MODE="0660", GROUP="input", TAG+="uaccess"
+# DONGLE  ff1a:5646
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="ff1a", ATTRS{idProduct}=="5646", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# ---- USB CDC serial device (ttyACM) --------------------------------------
+# CDC  1a86:fe0c  (ROBOBLOQ serial light)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="fe0c", MODE="0660", GROUP="uucp", TAG+="uaccess"
