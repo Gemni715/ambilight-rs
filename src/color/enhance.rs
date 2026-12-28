@@ -11,8 +11,9 @@
 //!      visible instead of collapsing to black (the original
 //!      `convertToBlack(20)` would kill them).
 //!   2. **Perceptual saturation boost** — the HSV saturation is multiplied
-//!      by `saturation` (capped at 1).  Already-saturated colours are
-//!      untouched; washed-out/low-saturation colours gain vividness.
+//!      by `saturation` (capped at [`SATURATION_CAP`] = 1.5, super-saturation).
+//!      Already-saturated colours are untouched; washed-out/low-saturation
+//!      colours gain vividness.
 //!   3. **Luminance gamma compensation** — the HSV value is raised to
 //!      `gamma` (`< 1` brightens midtones).  Hue and saturation are
 //!      preserved; only brightness changes.

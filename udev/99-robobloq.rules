@@ -22,10 +22,10 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="fe07", MODE="06
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="145f", ATTRS{idProduct}=="0339", MODE="0660", GROUP="input", TAG+="uaccess"
 # MOUSE  145f:0377
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="145f", ATTRS{idProduct}=="0377", MODE="0660", GROUP="input", TAG+="uaccess"
-# BLE  ff1a:5555
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="ff1a", ATTRS{idProduct}=="5555", MODE="0660", GROUP="input", TAG+="uaccess"
-# DONGLE  ff1a:5646
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="ff1a", ATTRS{idProduct}=="5646", MODE="0660", GROUP="input", TAG+="uaccess"
+# BLE  ffaa:5555  (module 51800: BLE_VID=65450=0xFFAA, BLE_PID=21845=0x5555)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="ffaa", ATTRS{idProduct}=="5555", MODE="0660", GROUP="input", TAG+="uaccess"
+# DONGLE  ffaa:5656  (module 51800: DONGLE_VID=65450=0xFFAA, DONGLE_PID=22102=0x5656)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="ffaa", ATTRS{idProduct}=="5656", MODE="0660", GROUP="input", TAG+="uaccess"
 
 # ---- USB CDC serial device (ttyACM) --------------------------------------
 # CDC  1a86:fe0c  (ROBOBLOQ serial light)

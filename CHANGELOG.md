@@ -4,6 +4,53 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.8] — 2026-12-28
+
+*Full-audit pass: device-constant corrections + verification of the whole
+pipeline against the original Electron app and the physical device.*
+
+### Fixed
+
+- **BLE/DONGLE udev rules + docs used the wrong VID:PID.**  The original
+  module `51800` defines `BLE_VID = 65450 (0xFFAA)` and
+  `DONGLE_PID = 22102 (0x5656)`; the Rust constants already carried the
+  correct decimal values, but the hex comments (`0xFF1A`, `0x5646`), the
+  udev rules (`ff1a:5555`, `ff1a:5646`) and the README table disagreed, so
+  the udev rules would never match a real BLE/dongle device.  All three now
+  use `ffaa:5555` (BLE) and `ffaa:5656` (DONGLE).  The USB LIGHT/KEYBOARD/
+  MOUSE/CDC pairs were verified identical to the original
+  (`1a86:fe07`, `145f:0339`, `145f:0377`, `1a86:fe0c`).
+- **`RgbBoth` mean brightness in adaptive enhancement** now uses
+  `max(r, g, b)` (consistency with the `Rgb`/`Rgb2` variants) — the adaptive
+  saturation modulation sees the dominant channel of every colour shape.
+
+### Documented
+
+- Stale "capped at 1" doc comment in `src/color/enhance.rs` corrected to the
+  real `SATURATION_CAP` (1.5).
+
+### Verified (audit)
+
+- Full source audit of every module against the original webpack bundles
+  extracted from `app.asar` (quiklight-desktop 3.11.0) with REA + direct
+  comparison: transport `5786` (delay 200, `Buffer.alloc(50,4)` default,
+  `0x00` prefix, 64-byte chunks, byte-3 response match), protocol `60895`
+  (action map 128–152, "SC"/"RB" headers, checksum, `setSectionLED` offset-5
+  segments, `setSyncScreen` id@4/action@5 quirk), device `51545`
+  (`id=040404` fallback = bytes 5–7 of `50×0x04`, `getDeviceFullInfo`
+  parsing), connect `96439` (3 autoConnect retries: disconnect/300 ms/
+  reconnect/100 ms/re-read; store fallback for HID `< 1.7.3`), sync `90337`
+  (`040404` skip, `syncMode==1` gate, 10-frame ring average), catalog `88632`
+  (109 entries incl. `040404`, `000603`), `INDICES_TO_REMOVE` list.
+- Physical device probed directly over hidraw with the original protocol
+  (`readDeviceInfo`, action 130): `id=000603`, `version=1.9.4`,
+  `uuid=cdab58dd2dbd5246`, `displaySize=24`, `lampsAmount=54` — matches the
+  catalog entry `pc_sync_backlight` and all previous live logs.
+- HID report descriptor of `1a86:fe07` re-read from sysfs: vendor page
+  `0xFF00`, 64-byte input/output reports, **no report-ID item** — consistent
+  with the `0x00`-prefix write convention.
+- `cargo test` 130/130, `cargo clippy --all-targets` 0/0, `cargo fmt` clean.
+
 ## [0.2.7] — 2026-12-28
 
 *Adaptive wider colour gamut ("gama de cor maior adaptável").*

@@ -51,9 +51,9 @@ pub const MOUSE_VID: u16 = 5215; // 0x145F
 pub const CDC_PID: u16 = 65036; // 0xFE0C
 pub const CDC_VID: u16 = 6790; // 0x1A86
 pub const BLE_PID: u16 = 21845; // 0x5555
-pub const BLE_VID: u16 = 65450; // 0xFF1A
-pub const DONGLE_PID: u16 = 22102; // 0x5646
-pub const DONGLE_VID: u16 = 65450; // 0xFF1A
+pub const BLE_VID: u16 = 65450; // 0xFFAA
+pub const DONGLE_PID: u16 = 22102; // 0x5656
+pub const DONGLE_VID: u16 = 65450; // 0xFFAA
 
 /// `m` — indices removed from keyboard color payloads (module 90337 `T`).
 pub const INDICES_TO_REMOVE: &[i32] = &[

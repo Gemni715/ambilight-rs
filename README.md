@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.7-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.7-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.2.8-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.8-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
@@ -205,8 +205,8 @@ Covered VID:PID pairs:
 | CDC (serial light) | `1a86:fe0c` | tty |
 | KEYBOARD | `145f:0339` | hidraw |
 | MOUSE | `145f:0377` | hidraw |
-| BLE | `ff1a:5555` | hidraw |
-| DONGLE | `ff1a:5646` | hidraw |
+| BLE | `ffaa:5555` | hidraw |
+| DONGLE | `ffaa:5656` | hidraw |
 
 ---
 
