@@ -38,7 +38,9 @@
 //! * The original starts the worker at launch when the persisted switch was
 //!   on; this GUI always starts **Desligado** and the portal handshake runs
 //!   on the first Liga press (the GUI stays responsive while the dialog is
-//!   pending).
+//!   pending) — EXCEPT under `--auto-on` (the systemd --user service), where
+//!   the switch is pressed at launch so the screen sharing starts
+//!   automatically at login while the window stays hidden in the tray.
 //! * Enter/Space also toggle the switch (keyboard accessibility + testable
 //!   with the uinput `synkey` helper).
 //!
@@ -82,6 +84,7 @@ use crate::sync::{SyncEngine, SyncRunner};
 // ---------------------------------------------------------------------------
 
 /// Command sent by the GUI to the runtime task.
+#[derive(Debug)]
 pub enum GuiCmd {
     /// Liga (true) / Desliga (false) — the `sendSyncSwitch` analogue.
     SetOn(bool),
@@ -754,6 +757,38 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gui_shared_starts_off_and_delivers_set_on() {
+        // Regression guard for `--auto-on` (the systemd service presses the
+        // switch at launch): the shared switch starts OFF and `send_set_on`
+        // delivers the command the runtime task turns into a Liga.
+        let (shared, mut rx) = GuiShared::new();
+        assert!(!shared.on.load(Ordering::Relaxed), "switch must start OFF");
+        shared.send_set_on(true);
+        match rx.try_recv() {
+            Ok(GuiCmd::SetOn(true)) => {}
+            other => panic!("expected SetOn(true), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gui_shared_toggle_sends_flipped_target() {
+        // `toggle()` flips `on` and sends SetOn(next); the runtime task is the
+        // one that stores the new state into `shared.on` — simulate it here.
+        let (shared, mut rx) = GuiShared::new();
+        shared.toggle(); // on=false -> sends SetOn(true)
+        match rx.try_recv() {
+            Ok(GuiCmd::SetOn(true)) => {}
+            other => panic!("expected SetOn(true), got {other:?}"),
+        }
+        shared.on.store(true, Ordering::Relaxed); // runtime applied Liga
+        shared.toggle(); // on=true -> sends SetOn(false)
+        match rx.try_recv() {
+            Ok(GuiCmd::SetOn(false)) => {}
+            other => panic!("expected SetOn(false), got {other:?}"),
+        }
+    }
 
     #[test]
     fn rounded_rect_contains_center_and_edges_inside_corners_outside() {

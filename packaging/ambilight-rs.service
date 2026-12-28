@@ -1,5 +1,5 @@
 [Unit]
-Description=DX Light Ambilight (Robobloq quiklight) screen-sync daemon
+Description=DX Light Ambilight (Robobloq quiklight) screen-sync (tray + auto-start)
 Documentation=https://github.com/m1uryci0/ambilight-rs
 # Start once the desktop session is up — the XDG portal screen-capture
 # handshake needs a live session (KWin + xdg-desktop-portal).
@@ -7,17 +7,24 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/ambilight-rs run
+# GUI mode in the tray with the switch already ON (`--auto-on`): the screen
+# sharing starts automatically at login and the tray icon stays available in
+# the panel (right-click: Ligar/Desligar, Abrir a interface, Fechar tudo;
+# left-click opens the window).  The portal restore token persists across
+# restarts/reboots, so the capture session is restored silently — no consent
+# dialog on the first Liga (which --auto-on presses at launch).
+ExecStart=/usr/bin/ambilight-rs gui --auto-on
 # Crash recovery (mission priority 6): restart on failure with a 2 s backoff.
-# The daemon handles SIGTERM gracefully (lights off, devices disconnected),
+# The app handles SIGTERM gracefully (lights off, devices disconnected),
 # so restarts are clean.
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10
 # Logs go to the journal; inspect with:
 #   journalctl --user -u ambilight-rs -f
-# NOTE: on the FIRST start the XDG portal may show a screen-capture consent
-# dialog — confirm it once (KDE can remember the choice).
+# NOTE: on the VERY FIRST start (no saved token yet) the XDG portal may show
+# a screen-capture consent dialog — confirm it once with the
+# "Permitir sem perguntar" checkbox; from then on every start is silent.
 
 [Install]
 WantedBy=graphical-session.target

@@ -703,11 +703,14 @@ fn save_restore_token(token: &str) {
     }
 }
 
-/// Remove the saved portal restore token.  The token is tied to the
-/// PipeWire node of the current session, so it becomes stale when the
-/// app stops (the node is destroyed).  Clearing it on shutdown forces
-/// the next start to show the dialog instead of silently restoring a
-/// dead node ("Portal request didn't succeed with no information").
+/// Remove the saved portal restore token.  Used by [`start`]'s retry loop
+/// when a stale token fails ("Portal request didn't succeed with no
+/// information") so the next attempt shows the dialog fresh.  The token is
+/// deliberately KEPT on shutdown (`run`/`run_gui` no longer clear it): the
+/// portal's permission store persists the token across restarts and
+/// reboots, so every subsequent start passes it for a silent restore
+/// (no consent dialog) — the KDE backend validates the saved outputs by
+/// screen position, which is stable across reboots.
 pub fn clear_restore_token() {
     if let Some(p) = restore_token_path() {
         let _ = std::fs::remove_file(&p);

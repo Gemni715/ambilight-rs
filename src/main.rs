@@ -28,7 +28,9 @@
 //!     dongle detach -> remove all BLE devices.
 //!
 //! The default mode (`gui`, or no subcommand) opens the egui window with the
-//! Liga/Desliga switch; `run` keeps the previous headless behaviour.
+//! Liga/Desliga switch; `gui --auto-on` starts with the switch already ON
+//! (screen sharing begins at launch — used by the systemd --user service);
+//! `run` keeps the previous headless behaviour.
 
 // This is a *faithful* port of the original app's device/protocol surface, so
 // many device methods, protocol builders, constants and struct fields are
@@ -90,10 +92,17 @@ struct Cli {
     config: Option<PathBuf>,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Debug)]
 enum Command {
     /// Open the GUI window with the Liga/Desliga switch (default).
-    Gui,
+    Gui {
+        /// Start with the switch already ON (Liga): begin screen sharing at
+        /// launch without waiting for the first switch press.  Used by the
+        /// systemd --user service so the ambilight starts automatically at
+        /// login and the tray icon stays available in the panel.
+        #[arg(long)]
+        auto_on: bool,
+    },
     /// Run headless: capture the screen and sync the devices until Ctrl+C.
     Run,
     /// List monitors via portal metadata only (no PipeWire capture).
@@ -206,7 +215,8 @@ async fn main() {
     let cli = Cli::parse();
 
     let result = match cli.command {
-        None | Some(Command::Gui) => run_gui(&cli.config).await,
+        None => run_gui(&cli.config, false).await,
+        Some(Command::Gui { auto_on }) => run_gui(&cli.config, auto_on).await,
         Some(Command::Run) => run(&cli.config).await,
         Some(Command::ListMonitors) => list_monitors().await,
         Some(Command::ListDevices) => list_devices(),
@@ -390,9 +400,10 @@ async fn run(config_arg: &Option<PathBuf>) -> Result<()> {
         _ = tokio::signal::ctrl_c() => {}
         _ = sigterm.recv() => {}
     }
-    // The restore token is session-tied; clear it so the next start
-    // shows the dialog instead of restoring a dead node.
-    capture::clear_restore_token();
+    // The saved portal restore token is KEPT on shutdown: the portal's
+    // permission store persists it across restarts and reboots, so the next
+    // start passes it for a silent restore (no consent dialog).  A stale
+    // token self-heals in `capture::start`'s retry loop.
     info!("shutting down");
     // `Be()` analogue: turn the lights off and disconnect before exit so the
     // strip visibly powers down (also makes `Restart=on-failure` clean).
@@ -411,7 +422,7 @@ async fn run(config_arg: &Option<PathBuf>) -> Result<()> {
 // run_gui — egui window with the Liga/Desliga switch (default mode)
 // ---------------------------------------------------------------------------
 
-async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
+async fn run_gui(config_arg: &Option<PathBuf>, auto_on: bool) -> Result<()> {
     // Single-instance lock (mission priority 6): opening the GUI while the
     // systemd service (or another GUI) runs would start a second capture
     // session + sync loop driving the same device — the lock prevents that.
@@ -505,6 +516,17 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
         tokio::spawn(async move {
             gui::run(shared, devices, registrar, entries, monitors, store, cmd_rx).await;
         });
+    }
+
+    // `--auto-on` (systemd --user service): press the Liga switch at launch so
+    // the screen sharing starts automatically at login (mission: start sharing
+    // at system startup, without user interaction).  The runtime task processes
+    // SetOn(true) exactly like a manual Liga press — portal handshake (silent
+    // when the saved restore token is honoured), capture start and sync
+    // gating.  The window stays hidden in the tray.
+    if auto_on {
+        info!("auto-on: Ligando na inicialização — compartilhamento automático da tela");
+        shared.send_set_on(true);
     }
 
     // Dongle-children poller task.
@@ -651,10 +673,9 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
     drop(tray);
 
     // Shutdown (the `Be()` analogue): stop the poller, turn the lights off
-    // and disconnect every device.  The restore token is session-tied, so
-    // clear it: the next start shows the dialog instead of restoring a
-    // dead node.
-    capture::clear_restore_token();
+    // and disconnect every device.  The saved portal restore token is KEPT
+    // so the next start silently restores the capture session (no consent
+    // dialog); a stale token self-heals in `capture::start`'s retry loop.
     info!("shutting down");
     poller_stop.store(true, Ordering::Relaxed);
     let objs: Vec<Arc<DeviceObject>> = devices.lock().unwrap().clone();
@@ -825,4 +846,41 @@ fn print_config(config_arg: &Option<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn cli_gui_auto_on_parses() {
+        let cli = Cli::try_parse_from(["ambilight-rs", "gui", "--auto-on"]).unwrap();
+        match cli.command {
+            Some(Command::Gui { auto_on }) => assert!(auto_on, "--auto-on must set auto_on"),
+            other => panic!("expected Gui {{ auto_on: true }}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cli_gui_without_flag_has_auto_on_false() {
+        let cli = Cli::try_parse_from(["ambilight-rs", "gui"]).unwrap();
+        match cli.command {
+            Some(Command::Gui { auto_on }) => assert!(!auto_on),
+            other => panic!("expected Gui {{ auto_on: false }}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cli_no_subcommand_is_default_gui() {
+        let cli = Cli::try_parse_from(["ambilight-rs"]).unwrap();
+        assert!(
+            cli.command.is_none(),
+            "no subcommand must default to the GUI"
+        );
+    }
 }

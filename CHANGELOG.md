@@ -4,6 +4,40 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.10] — 2026-12-28
+
+*Start automático com ícone na bandeja e sem diálogo de permissão.*
+
+### Added
+
+- **`gui --auto-on`**: inicia a GUI com o switch Liga já pressionado — o
+  compartilhamento de tela começa na própria inicialização, sem interação.
+  Usado pelo serviço systemd para o ambilight ligar sozinho no login.
+
+### Changed
+
+- **O serviço systemd agora roda `ambilight-rs gui --auto-on`** (modo GUI na
+  bandeja) em vez de `ambilight-rs run` (headless).  Efeitos:
+  - **Ícone na bandeja do painel** (StatusNotifier/KSNI, pura Rust via
+    D-Bus): menu de botão direito com "Ligar/Desligar", "Abrir a interface"
+    e "Fechar tudo"; clique esquerdo abre a janela.  A janela inicia
+    escondida (operação em segundo plano).
+  - O compartilhamento continua começando automaticamente no login
+    (`--auto-on` pressiona o Liga na inicialização).
+
+### Fixed
+
+- **Diálogo de permissão em toda inicialização.**  O app apagava o
+  `restore-token` do portal no desligamento (SIGTERM), então o start
+  seguinte não passava token algum e o portal-kde voltava a mostrar
+  "Compartilhamento de tela solicitado".  Agora o token é PRESERVADO no
+  desligamento: o permission store do portal
+  (`~/.local/share/flatpak/db/screencast`, chaveado por app id) o persiste
+  entre reinícios e reboots, e o backend KDE valida as saídas salvas pela
+  POSIÇÃO da tela (estável entre reboots) — todo start seguinte restaura a
+  sessão em silêncio.  O loop de retry para token obsoleto (limpar +
+  repetir) foi mantido como autonecária.
+
 ## [0.2.9] — 2026-12-28
 
 *Exact colour synchronisation: the temporal-smoothing deadband fix.*

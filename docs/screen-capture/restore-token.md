@@ -161,6 +161,22 @@ proxy.select_sources(&session, opts).await?;
 > mesma seleção), o que não altera o fluxo correto (guardar o mais recente
 > a cada `Start`). **[EMPIRICO]**
 
+> **Atualização (2026-12-28, v0.2.10): token preservado no desligamento —
+> start silencioso em todo boot.** O app antigo **apagava** o token no
+> SIGTERM (`clear_restore_token()`), então o arranque seguinte não passava
+> token algum e o portal-kde voltava a mostrar o diálogo. Agora o token é
+> **preservado** no desligamento (`run`/`run_gui`): o PermissionStore do
+> portal central (`~/.local/share/flatpak/db/screencast`, table `screencast`,
+> chmod via `xdg-permission-store`) persiste o token **em disco** — sobrevive
+> a restarts do portal e a **reboots** — e o backend KDE valida as saídas
+> salvas pela **posição** da tela (`uniqueId = "XxY"` do canto
+> superior esquerdo, estável entre reboots — `outputsmodel.cpp`).
+> **Teste empírico (KDE 6.8.4, portal 1.22.2):** com o token preservado,
+> `systemctl --user restart` → restore silencioso em ~30 ms; restart da stack
+> de portal (proxy de boot, processos frescos + DB do disco) → silencioso em
+> ~14 ms, **sem diálogo**. O loop de retry (token obsoleto → limpar +
+> repetir) permanece como autonecária. **[EMPIRICO]**
+
 ## Implementação no `ambilight-rs` (v0.2.1) **[SOURCE: src/capture/mod.rs]**
 
 - **Leitura:** `load_restore_token()` lê o arquivo e retorna `Option<String>`

@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.9-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.9-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.2.10-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.10-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
@@ -111,7 +111,7 @@ What the package installs:
 
 | Path | Contents |
 |---|---|
-| `/usr/bin/ambilight-rs` | the binary (GUI default, `run` headless) |
+| `/usr/bin/ambilight-rs` | the binary (GUI default, `gui --auto-on` auto-start, `run` headless) |
 | `/usr/lib/udev/rules.d/99-robobloq.rules` | device access rules (post-install script reloads + triggers udev) |
 | `/usr/share/applications/ambilight-rs.desktop` + icon | "Ambilight (DX Light)" entry in the application menu |
 | `/usr/share/doc/ambilight-rs/` | README + `config.example.toml` |
@@ -240,9 +240,15 @@ The `capture::start()` handshake retries up to **3 times** when the portal
 request fails (`Portal request didn't succeed with no information`): the
 restore-token file is cleared between tries, so each attempt shows the
 dialog fresh.  A stale token (the PipeWire node of the previous session
-was destroyed) therefore self-heals instead of failing the start.  The
-token file is also cleared on shutdown (`run_gui` / headless `run`), so
-the next start never restores a dead node.
+was destroyed) therefore self-heals instead of failing the start.
+
+The token file is **kept on shutdown** (v0.2.10): the portal's permission
+store (`~/.local/share/flatpak/db/screencast`, managed by
+`xdg-permission-store`) persists the token across restarts and reboots, and
+the KDE backend validates saved outputs by screen *position* (stable across
+reboots) — so every subsequent start restores the session silently, with no
+consent dialog.  Clearing on shutdown (the old behaviour) forced the dialog
+back on every start.
 
 ### Black pixels turn the light off (v0.2.5)
 
@@ -260,7 +266,10 @@ Near-black tones are still lifted (dimly lit); only exact black is off.
 Since **v0.2.5 the app starts hidden in the tray**: on launch the window is
 *not* opened — the process goes straight to the hidden/tray state with the
 switch **Desligado (OFF)**. The capture only starts on the first Liga, so
-the lights stay off until you activate them. Pressing the window's **X**
+the lights stay off until you activate them. (The packaged systemd service
+uses `gui --auto-on` — v0.2.10 — which presses Liga at launch so the sharing
+starts automatically at login; see *systemd --user service* below.) Pressing
+the window's **X**
 closes it for real, but the app keeps running in the background: the
 capture/sync pipeline stays alive (Liga keeps syncing) and a small
 **system-tray icon** appears in the taskbar's tray area (pure-Rust SNI/ksni
@@ -322,31 +331,42 @@ are turned off and the devices disconnected before exit).
 
 ### systemd --user service (permanent background operation)
 
-For hands-off operation — autostart at login, crash recovery, clean shutdown —
-enable the packaged user service:
+For hands-off operation — autostart at login **with the tray icon in the
+panel and screen sharing starting automatically** — enable the packaged user
+service:
 
 ```bash
 systemctl --user enable --now ambilight-rs.service
 ```
 
+The service runs `ambilight-rs gui --auto-on` (v0.2.10): the GUI starts
+hidden in the tray with the Liga switch already pressed, so the screen
+sharing begins at login without user interaction.
+
+* **Tray icon**: the app registers a StatusNotifier (KSNI) icon — right-click
+  for "Ligar/Desligar", "Abrir a interface" and "Fechar tudo"; left-click
+  opens the window.
 * **Autostart**: `WantedBy=graphical-session.target` — starts with your desktop
   session (the portal handshake needs a live session).
 * **Crash recovery**: `Restart=on-failure` with a 2 s backoff; verified —
   `kill -9` on the daemon is restarted automatically by systemd.
-* **Single instance**: the daemon takes a `flock` on
+* **Single instance**: the app takes a `flock` on
   `$XDG_RUNTIME_DIR/ambilight-rs.lock`; a second `run`/GUI instance prints
   *"outra instância do ambilight-rs já está em execução"* and exits, so the
   service and a manual launch never drive the same device twice.
 * **Logs**: `journalctl --user -u ambilight-rs -f`.
 * **Stop/update**: `systemctl --user stop ambilight-rs` sends SIGTERM (graceful,
-  lights off). Package upgrades reload the unit and restart it automatically
-  when enabled (post-install hook).
+  lights off; the restore token is kept). Package upgrades reload the unit and
+  restart it automatically when enabled (post-install hook).
 
-> On the **first** start the XDG portal shows its screen-selection dialog —
-> confirm it once. The request uses `PersistMode::ExplicitlyRevoked`, so the
-> choice is remembered: later starts (service restarts, crash recovery, next
-> login, GUI) are approved automatically, with no dialog, until you revoke the
-> permission (System Settings → Applications → Screen Sharing / portal reset).
+> On the **very first** start (no saved token yet) the XDG portal shows its
+> screen-selection dialog — confirm it once with the "Permitir que o aplicativo
+> faca isso sem perguntar" checkbox. The request uses
+> `PersistMode::ExplicitlyRevoked` (persistent), so the portal's permission
+> store remembers the choice: every later start (service restart, crash
+> recovery, next login) is restored **silently — no dialog** — until the
+> permission is revoked (System Settings → Applications → Screen Sharing /
+> portal reset).
 
 ### Diagnostic logs
 
@@ -482,18 +502,21 @@ gate are unchanged.
 * **systemd --user service** with autostart + `Restart=on-failure` (see above).
 * **Single-instance `flock`** (`$XDG_RUNTIME_DIR/ambilight-rs.lock`, released
   by the kernel even on crash).
-* **SIGTERM/SIGINT graceful shutdown** — headless turns the lights off and
-  disconnects (`Be()` analogue); the GUI closes its window on the next repaint.
+* **SIGTERM/SIGINT graceful shutdown** — turns the lights off and disconnects
+  (`Be()` analogue); the GUI closes its window on the next repaint. The saved
+  portal restore token is **kept** (v0.2.10) so the next start is silent.
 * **Config path fallback** — `$HOME/.config/ambilight-rs/config.toml` is used
   when `XDG_CONFIG_HOME` is unset (systemd --user services).
 * **Portal persistence (verified)** — `PersistMode::ExplicitlyRevoked` plus
-  `restore_token` save/reuse. The app now reads the `restore_token` returned
-  by `Start()` and re-passes it on the next `SelectSources()`
+  `restore_token` save/reuse. The app reads the `restore_token` returned by
+  `Start()` and re-passes it on the next `SelectSources()`
   (`$XDG_STATE_HOME/ambilight-rs/restore-token`, mode 0600). **Empirically
   verified on KDE 6.8.4 / portal 1.22.2:** after the first confirmation with
   the "remember" box ticked, every service restart restores the session
   **silently** — no dialog, first frame in ~0.3 s
-  (`portal: restore_token saved (persistence granted)`). See
+  (`portal: restore_token saved (persistence granted)`). Since v0.2.10 the
+  token survives shutdown, and the portal's permission store persists it on
+  disk across reboots — every start is silent. See
   `docs/screen-capture/restore-token.md`. Full analysis in
   `docs/screen-capture/permissions.md`.
 
