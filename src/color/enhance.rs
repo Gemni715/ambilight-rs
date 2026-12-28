@@ -107,7 +107,7 @@ impl Enhancer {
             .map(|&c| match c {
                 Color::Rgb { r, g, b } => r.max(g).max(b) as f64 / 255.0,
                 Color::Rgb2 { red, green, blue } => red.max(green).max(blue) as f64 / 255.0,
-                Color::RgbBoth { r, .. } => r as f64 / 255.0,
+                Color::RgbBoth { r, g, b, .. } => r.max(g).max(b) as f64 / 255.0,
                 Color::Black => 0.0,
                 Color::Undefined => 0.0,
             })
