@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.6-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.6-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.2.7-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.7-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
@@ -406,15 +406,24 @@ Applied **after** the device's colour calibration, before temporal smoothing:
 * **Dark-tone lift** (`dark_lift`, default 45): raises the floor of dark tones
   so shadow detail becomes visible on the LEDs without touching bright areas.
 * **Perceptual saturation** (`saturation`, default 2.6): HSV saturation
-  multiplier — hue is preserved exactly, colours become vivid without washing
-  out.
+  multiplier — hue is preserved, colours become vivid without washing out.
+  Since v0.2.7 the result is capped at **1.5 (super-saturation)** so colours
+  can be pushed past pure hue — a wider reproducible gamut ("gama de cor
+  maior").  Pure hues stay exact; low-saturation colours are pushed towards
+  their dominant pigment.
 * **Luminance gamma** (`gamma`, default 0.82): midtone brightening.
+* **Adaptive adaptation** (`adaptive`, default `true`, v0.2.7): the saturation
+  boost is modulated automatically by the frame's mean brightness — dark
+  scenes get MORE saturation (colours pop out of the dark), bright scenes get
+  LESS (avoids washing out).  Modulation clamped to [0.5, 1.5].  This is the
+  "algo automático que pega o pigmento da cor" behaviour: the dominant pigment
+  of every colour is extracted and reproduced, scene-aware.
 
 Since v0.2.4 the defaults are a **vivid preset** (mission: "cores o mais
 fortes/vívidas possíveis"): every step is hue-preserving, so pure hues keep
 their identity while washed-out/low-saturation colours gain intensity. Set
-`enabled = false` (or `saturation = 1.0, gamma = 1.0, dark_lift = 0`) to
-reproduce the un-enhanced colours.
+`enabled = false` (or `saturation = 1.0, gamma = 1.0, dark_lift = 0,
+adaptive = false`) to reproduce the un-enhanced colours.
 
 The electrical limit is respected downstream (per-segment channel sums are
 clamped by the existing protocol code), and every value is clamped to a safe

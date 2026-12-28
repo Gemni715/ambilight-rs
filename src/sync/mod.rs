@@ -109,6 +109,7 @@ impl SyncEngine {
                 store.enhance_saturation,
                 store.enhance_gamma,
                 store.enhance_dark_lift,
+                store.enhance_adaptive,
             ))
         } else {
             None

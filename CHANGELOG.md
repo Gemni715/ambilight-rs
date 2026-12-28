@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.7] — 2026-12-28
+
+*Adaptive wider colour gamut ("gama de cor maior adaptável").*
+
+### Added
+
+- **Adaptive saturation adaptation** (`src/color/enhance.rs`, `[enhance]
+  adaptive`, default `true`): the saturation boost is modulated automatically
+  by the frame's mean brightness.  Dark scenes get MORE saturation (colours
+  pop out of the dark), bright scenes get LESS (avoids washing out).
+  Modulation clamped to [0.5, 1.5].  This extracts the dominant pigment of
+  every colour, scene-aware ("algo automático que pega o pigmento da cor").
+- **Super-saturation cap 1.5** (`SATURATION_CAP`): the HSV saturation result
+  is no longer capped at 1.0 (pure hue) but at 1.5, so colours can be pushed
+  past pure hue — a wider reproducible gamut.  Pure hues stay exact;
+  low-saturation colours are pushed towards their dominant pigment.
+
+### Changed
+
+- `Enhancer::from_store` now takes an `adaptive` flag; `Store` gains
+  `enhance_adaptive` (default `true`).  Setting `[enhance] adaptive = false`
+  disables the scene-aware modulation.
+
 ## [0.2.6] — 2026-12-28
 
 *Portal handshake resilience + clear token on shutdown.*

@@ -48,9 +48,16 @@
 # Perceptual colour enhancement (mission priority 1).  Hue-preserving; the
 # electrical limit (per-segment channel sum <= 255) is enforced downstream.
 # enabled = true          # true (default) = apply; false = original colours
-# saturation = 2.6        # HSV saturation multiplier (default 2.6, 0..3).  1.0 = off
+# saturation = 2.6        # HSV saturation multiplier (default 2.6, 0..3).  1.0 = off.
+#                         # Result capped at 1.5 (super-saturation): colours can be
+#                         # pushed past pure hue for a wider gamut; pure hues stay exact.
 # gamma = 0.82            # luminance gamma (default 0.82, 0.2..2).  < 1 brightens midtones
 # dark_lift = 45          # dark-tone floor (default 45, 0..128).  0 = off
+# adaptive = true         # adaptive saturation boost (default true): modulate
+#                         # saturation by the frame's mean brightness.  Dark scenes
+#                         # get MORE saturation (colours pop out of the dark), bright
+#                         # scenes get LESS (avoids washing out).  Modulation
+#                         # clamped to [0.5, 1.5].
 
 [temporal]
 # Adaptive temporal smoothing (mission priority 3).  Fast on large scene

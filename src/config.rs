@@ -61,13 +61,17 @@ pub struct AppConfig {
 /// Applied to the calibrated per-lamp grid colours BEFORE the temporal stage.
 /// Hue-preserving; the electrical limit (per-segment channel sum <= 255) is
 /// enforced downstream by `lowLightForSync`.  Setting `enabled = false` (or
-/// `saturation = 1.0, gamma = 1.0, dark_lift = 0`) reproduces the un-enhanced
-/// colours.
+/// `saturation = 1.0, gamma = 1.0, dark_lift = 0, adaptive = false`) reproduces
+/// the un-enhanced colours.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct EnhanceConfig {
     /// `true` (default) = apply enhancement.
     pub enabled: Option<bool>,
     /// HSV saturation multiplier (default 2.6, clamped 0..3).  `1.0` = off.
+    /// The result is capped at 1.5 (super-saturation) so colours can be
+    /// pushed past pure hue — a wider reproducible gamut ("gama de cor
+    /// maior") — while pure hues stay exact and the dominant pigment is
+    /// preserved.
     pub saturation: Option<f64>,
     /// Luminance gamma on the HSV value (default 0.82, clamped 0.2..2).
     /// `< 1` brightens midtones; `1.0` = off.
@@ -76,6 +80,11 @@ pub struct EnhanceConfig {
     /// brightest channel is below this are scaled up (hue preserved) so dark
     /// scenes stay visible.  `0` = off.
     pub dark_lift: Option<i32>,
+    /// Automatic adaptation (default `true`): modulate the saturation boost
+    /// by the frame's mean brightness.  Dark scenes get MORE saturation
+    /// (colours pop out of the dark), bright scenes get LESS (avoids
+    /// washing out).  Modulation clamped to [0.5, 1.5].
+    pub adaptive: Option<bool>,
 }
 
 /// `[temporal]` section — adaptive temporal smoothing (mission priority 3).
@@ -168,6 +177,7 @@ pub struct Store {
     pub enhance_saturation: f64,
     pub enhance_gamma: f64,
     pub enhance_dark_lift: i32,
+    pub enhance_adaptive: bool,
     pub temporal_mode: TemporalMode,
     pub temporal_base: f64,
     pub temporal_fast: f64,
@@ -206,6 +216,7 @@ impl Store {
             enhance_saturation: c.enhance.saturation.unwrap_or(2.6).clamp(0.0, 3.0),
             enhance_gamma: c.enhance.gamma.unwrap_or(0.82).clamp(0.2, 2.0),
             enhance_dark_lift: c.enhance.dark_lift.unwrap_or(45).clamp(0, 128),
+            enhance_adaptive: c.enhance.adaptive.unwrap_or(true),
             temporal_mode: match c.temporal.mode.as_deref() {
                 Some("ring") => TemporalMode::Ring,
                 Some("off") => TemporalMode::Off,
@@ -296,6 +307,7 @@ mod tests {
                 gamma: Some(0.01),
                 dark_lift: Some(-5),
                 enabled: Some(false),
+                adaptive: Some(false),
             },
             temporal: TemporalConfig {
                 mode: Some("bogus".to_string()), // unknown -> adaptive

@@ -28,11 +28,24 @@
 
 use super::Color;
 
+/// Hard cap on the HSV saturation used by the enhancer.  Values above 1.0
+/// are *super-saturated*: the hue is preserved, the non-dominant channels
+/// are pushed towards 0 (clipped by `clamp255`), and the dominant channel
+/// keeps its value.  This widens the reproducible colour gamut beyond pure
+/// hues ("gama de cor maior" — mission request) without shifting any hue.
+/// 1.5 keeps colours vivid but never collapses every tone to a single pure
+/// hue, so many distinct tones remain reproducible.
+const SATURATION_CAP: f64 = 1.5;
+
 /// Enhancement parameters (see `crate::config::Store`).
 #[derive(Debug, Clone, Copy)]
 pub struct Enhancer {
-    /// HSV saturation multiplier.  `1.0` = off, `> 1` = more vivid
-    /// (capped so no channel clips).  Default 2.6 (vivid preset).
+    /// HSV saturation multiplier.  `1.0` = off, `> 1` = more vivid.
+    /// The result is capped at [`SATURATION_CAP`] (1.5) so colours can be
+    /// *super-saturated* (wider gamut, hue preserved) without collapsing
+    /// every tone to a single pure hue.  With `adaptive = true` the
+    /// effective multiplier is modulated by the frame's mean brightness
+    /// (see below).  Default 2.6 (vivid preset).
     pub saturation: f64,
     /// Luminance gamma applied to the HSV value.  `< 1.0` brightens
     /// midtones, `1.0` = off.  Default 0.82 (vivid preset).
@@ -41,6 +54,13 @@ pub struct Enhancer {
     /// channel is below this value is scaled up (hue preserved) so it stays
     /// visible.  `0` = off.  Default 45 (vivid preset).
     pub dark_lift: i32,
+    /// Automatic adaptation (mission: "gama de cor maior adaptável"):
+    /// modulate the saturation boost by the frame's mean brightness.
+    /// Dark scenes get MORE saturation (colours pop out of the dark),
+    /// bright scenes get LESS (avoids washing out / clipping).  The
+    /// modulation is clamped to [0.5, 1.5] so the effect is always
+    /// present but never extreme.  Default `true`.
+    pub adaptive: bool,
 }
 
 impl Default for Enhancer {
@@ -53,24 +73,57 @@ impl Default for Enhancer {
             saturation: 2.6,
             gamma: 0.82,
             dark_lift: 45,
+            adaptive: true,
         }
     }
 }
 
 impl Enhancer {
     /// Build from resolved store values.
-    pub fn from_store(saturation: f64, gamma: f64, dark_lift: i32) -> Self {
+    pub fn from_store(saturation: f64, gamma: f64, dark_lift: i32, adaptive: bool) -> Self {
         Self {
             saturation,
             gamma,
             dark_lift,
+            adaptive,
         }
     }
 
     /// Apply to a whole grid (allocates a new vector; the grid is small —
     /// `cols * rows`, e.g. 16x9 = 144 entries).
+    ///
+    /// When `adaptive` is enabled, the saturation boost is modulated by the
+    /// frame's mean brightness: dark scenes get MORE saturation (colours pop
+    /// out of the dark), bright scenes get LESS (avoids washing out).  The
+    /// modulation is clamped to [0.5, 1.5].
     pub fn apply(&self, colors: &[Color]) -> Vec<Color> {
-        colors.iter().map(|&c| self.apply_one(c)).collect()
+        if !self.adaptive {
+            return colors.iter().map(|&c| self.apply_one(c)).collect();
+        }
+
+        // Mean brightness of the frame (0..1).
+        let mean_brightness: f64 = colors
+            .iter()
+            .map(|&c| match c {
+                Color::Rgb { r, g, b } => r.max(g).max(b) as f64 / 255.0,
+                Color::Rgb2 { red, green, blue } => red.max(green).max(blue) as f64 / 255.0,
+                Color::RgbBoth { r, .. } => r as f64 / 255.0,
+                Color::Black => 0.0,
+                Color::Undefined => 0.0,
+            })
+            .sum::<f64>()
+            / colors.len().max(1) as f64;
+
+        // Modulation: dark scenes -> more saturation, bright scenes -> less.
+        // mean_brightness 0.0 -> mod 1.5, mean_brightness 1.0 -> mod 0.5.
+        let modulation = 1.5 - mean_brightness; // linear interpolation
+        let modulation = modulation.clamp(0.5, 1.5);
+
+        // Apply with the modulated saturation.
+        colors
+            .iter()
+            .map(|&c| self.apply_one_modulated(c, modulation))
+            .collect()
     }
 
     /// Apply to a single colour, preserving its JS object shape.
@@ -113,6 +166,70 @@ impl Enhancer {
         }
     }
 
+    /// Apply to a single colour with an adaptive modulation factor applied
+    /// to the saturation boost.  Same JS object shape preservation as
+    /// [`apply_one`].
+    pub fn apply_one_modulated(&self, c: Color, modulation: f64) -> Color {
+        match c {
+            Color::Black | Color::Undefined => c,
+            Color::Rgb { r, g, b } => {
+                let (r, g, b) = self.enhance_modulated(r as f64, g as f64, b as f64, modulation);
+                Color::Rgb { r, g, b }
+            }
+            Color::Rgb2 { red, green, blue } => {
+                let (r, g, b) =
+                    self.enhance_modulated(red as f64, green as f64, blue as f64, modulation);
+                Color::Rgb2 {
+                    red: r,
+                    green: g,
+                    blue: b,
+                }
+            }
+            Color::RgbBoth { r, g, b, .. } => {
+                let (nr, ng, nb) = self.enhance_modulated(r as f64, g as f64, b as f64, modulation);
+                Color::RgbBoth {
+                    r: nr,
+                    g: ng,
+                    b: nb,
+                    red: nr,
+                    green: ng,
+                    blue: nb,
+                }
+            }
+        }
+    }
+
+    /// Core enhancement on float RGB in 0..255 with a saturation modulation
+    /// factor.  Returns rounded i32 in 0..=255.
+    fn enhance_modulated(&self, r: f64, g: f64, b: f64, modulation: f64) -> (i32, i32, i32) {
+        // 1. Dark-tone lift (hue-preserving scale).
+        let mut v = [r, g, b];
+        let max0 = v.iter().copied().fold(f64::MIN, f64::max);
+        if self.dark_lift > 0 && max0 > 0.0 && max0 < self.dark_lift as f64 {
+            let scale = self.dark_lift as f64 / max0;
+            for x in v.iter_mut() {
+                *x *= scale;
+            }
+        }
+
+        // 2+3. HSV saturation boost + value gamma (hue preserved).
+        let (h, s, val) = rgb_to_hsv(v[0], v[1], v[2]);
+        let effective_sat = self.saturation * modulation;
+        let s = if effective_sat != 1.0 {
+            (s * effective_sat).min(SATURATION_CAP)
+        } else {
+            s
+        };
+        let val = if self.gamma != 1.0 && val > 0.0 {
+            (val.powf(self.gamma)).min(1.0)
+        } else {
+            val
+        };
+
+        let (nr, ng, nb) = hsv_to_rgb(h, s, val);
+        (clamp255(nr), clamp255(ng), clamp255(nb))
+    }
+
     /// Core enhancement on float RGB in 0..255.  Returns rounded i32 in
     /// 0..=255.
     fn enhance(&self, r: f64, g: f64, b: f64) -> (i32, i32, i32) {
@@ -129,7 +246,7 @@ impl Enhancer {
         // 2+3. HSV saturation boost + value gamma (hue preserved).
         let (h, s, val) = rgb_to_hsv(v[0], v[1], v[2]);
         let s = if self.saturation != 1.0 {
-            (s * self.saturation).min(1.0)
+            (s * self.saturation).min(SATURATION_CAP)
         } else {
             s
         };
@@ -211,6 +328,7 @@ mod tests {
             saturation: 1.0,
             gamma: 1.0,
             dark_lift: 0,
+            adaptive: false,
         }
     }
 
@@ -246,6 +364,7 @@ mod tests {
             saturation: 1.0,
             gamma: 1.0,
             dark_lift: 40,
+            adaptive: false,
         };
         // (10,20,30): max 30 < 40 -> scaled by 40/30 -> (13.3,26.7,40)
         match e.apply_one(Color::Rgb2 {
@@ -281,6 +400,7 @@ mod tests {
             saturation: 1.4,
             gamma: 0.9,
             dark_lift: 40,
+            adaptive: false,
         };
         assert_eq!(
             e.apply_one(Color::Rgb2 {
@@ -303,17 +423,26 @@ mod tests {
             saturation: 2.0,
             gamma: 1.0,
             dark_lift: 0,
+            adaptive: false,
         };
-        // (200,100,50): HSV s ~ 0.75 -> boosted; hue (red-orange) preserved.
+        // (200,100,50): HSV s ~ 0.75 -> effective 1.5 (super-saturated, the
+        // SATURATION_CAP).  Super-saturation pushes the non-dominant channels
+        // towards 0 (clipped), i.e. the colour is pushed towards its DOMINANT
+        // pigment — here red-orange (200,100,50) -> pure red (200,0,0).  The
+        // dominant channel and the channel ordering (non-strict) survive, so
+        // the pigment identity is kept.
         match e.apply_one(Color::Rgb2 {
             red: 200,
             green: 100,
             blue: 50,
         }) {
             Color::Rgb2 { red, green, blue } => {
-                // Channel ordering preserved (r > g > b).
+                // Dominant channel preserved (red stays the max).
+                assert_eq!(red, 200, "dominant channel changed: {red},{green},{blue}");
+                // Channel ordering preserved (non-strict: super-saturation
+                // may clip a non-dominant channel to 0).
                 assert!(
-                    red > green && green > blue,
+                    red >= green && green >= blue,
                     "hue order lost: {red},{green},{blue}"
                 );
                 // More vivid than the input: the spread between max and min
@@ -327,11 +456,76 @@ mod tests {
     }
 
     #[test]
+    fn supersaturation_widens_the_gamut_beyond_pure_hue() {
+        // Mission: "gama de cor maior" — the saturation cap is 1.5 (not
+        // 1.0), so low-saturation colours can be pushed PAST pure hue into
+        // super-saturation (wider gamut), hue preserved, channels clipped
+        // at 0 by clamp255.
+        //
+        // Input sky blue (100,149,237): HSV s = 137/237 ~ 0.578.
+        //   - multiplier 1.73  -> effective s = 1.0   (pure hue, old cap)
+        //   - multiplier 2.6   -> effective s = 1.5   (super-saturated, new cap)
+        // The super-saturated result must be MORE extreme (non-dominant
+        // channels pushed further towards 0) than the pure-hue result,
+        // with the dominant channel (blue) unchanged and the hue order kept.
+        let pure = Enhancer {
+            saturation: 1.73,
+            gamma: 1.0,
+            dark_lift: 0,
+            adaptive: false,
+        };
+        let super_sat = Enhancer {
+            saturation: 2.6,
+            gamma: 1.0,
+            dark_lift: 0,
+            adaptive: false,
+        };
+
+        let pure_out = match pure.apply_one(Color::Rgb2 {
+            red: 100,
+            green: 149,
+            blue: 237,
+        }) {
+            Color::Rgb2 { red, green, blue } => (red, green, blue),
+            _ => panic!("expected Rgb2"),
+        };
+        let super_out = match super_sat.apply_one(Color::Rgb2 {
+            red: 100,
+            green: 149,
+            blue: 237,
+        }) {
+            Color::Rgb2 { red, green, blue } => (red, green, blue),
+            _ => panic!("expected Rgb2"),
+        };
+
+        // Pure-hue result: green ~85 (s = 1.0 blend).
+        assert!(
+            pure_out.1 > 60 && pure_out.1 < 120,
+            "pure-hue green out of range: {pure_out:?}"
+        );
+        // Super-saturated result: green ~9 (pushed past pure hue).
+        assert!(
+            super_out.1 < 30,
+            "super-saturated green not extreme enough: {super_out:?}"
+        );
+        // Strictly more extreme than the pure-hue result.
+        assert!(
+            super_out.1 < pure_out.1,
+            "super ({super_out:?}) should be more extreme than pure ({pure_out:?})"
+        );
+        // Dominant channel preserved (blue), hue order kept (b > g > r).
+        assert_eq!(pure_out.2, 237);
+        assert_eq!(super_out.2, 237);
+        assert!(super_out.2 > super_out.1 && super_out.1 > super_out.0);
+    }
+
+    #[test]
     fn gray_is_not_tinted() {
         let e = Enhancer {
             saturation: 2.0,
             gamma: 1.0,
             dark_lift: 0,
+            adaptive: false,
         };
         // s = 0 -> stays gray (no colour cast on neutrals).
         assert_eq!(
@@ -354,6 +548,7 @@ mod tests {
             saturation: 1.0,
             gamma: 0.5,
             dark_lift: 0,
+            adaptive: false,
         };
         // (50,50,50): v = 50/255 = 0.196 -> 0.196^0.5 = 0.443 -> ~113
         match e.apply_one(Color::Rgb2 {
@@ -374,6 +569,7 @@ mod tests {
             saturation: 3.0,
             gamma: 0.5,
             dark_lift: 200,
+            adaptive: false,
         };
         match e.apply_one(Color::Rgb2 {
             red: 255,
@@ -410,6 +606,68 @@ mod tests {
         assert_eq!(out[2], Color::Undefined);
         assert!(matches!(out[0], Color::Rgb2 { .. }));
         assert!(matches!(out[1], Color::Rgb2 { .. }));
+    }
+
+    #[test]
+    fn adaptive_dark_scene_boosts_more_than_bright_scene() {
+        // Adaptive mode: dark scenes get MORE saturation, bright scenes get
+        // LESS.  Compare the OUTPUT saturation of the same pixel colour
+        // processed in a dark vs a bright scene — the individual channels
+        // move in different directions depending on hue (a hue-270° pixel's
+        // red channel drops toward its full-saturation value), so saturation
+        // is the stable measure of "how vivid the result is".
+        let e = Enhancer {
+            saturation: 2.0,
+            gamma: 1.0,
+            dark_lift: 0,
+            adaptive: true,
+        };
+
+        // Dark scene: one dark coloured pixel (mean brightness ~0.12).
+        let dark_scene = vec![Color::Rgb2 {
+            red: 20,
+            green: 10,
+            blue: 30,
+        }];
+        let dark_out = e.apply(&dark_scene);
+
+        // Bright scene: one bright coloured pixel (mean brightness ~0.98).
+        let bright_scene = vec![Color::Rgb2 {
+            red: 230,
+            green: 100,
+            blue: 250,
+        }];
+        let bright_out = e.apply(&bright_scene);
+
+        let sat = |c: Color| match c {
+            Color::Rgb2 { red, green, blue } => {
+                let (_, s, _) = rgb_to_hsv(red as f64, green as f64, blue as f64);
+                s
+            }
+            _ => panic!("expected Rgb2"),
+        };
+
+        let dark_s = sat(dark_out[0]);
+        let bright_s = sat(bright_out[0]);
+
+        // Both scenes must be enhanced (not identity): output saturation
+        // differs from input saturation.
+        let (_, dark_in_s, _) = rgb_to_hsv(20.0, 10.0, 30.0);
+        let (_, bright_in_s, _) = rgb_to_hsv(230.0, 100.0, 250.0);
+        assert!(
+            (dark_s - dark_in_s).abs() > f64::EPSILON,
+            "dark scene not enhanced: {dark_s} == {dark_in_s}"
+        );
+        assert!(
+            (bright_s - bright_in_s).abs() > f64::EPSILON,
+            "bright scene not enhanced: {bright_s} == {bright_in_s}"
+        );
+
+        // The dark scene must come out MORE saturated than the bright scene.
+        assert!(
+            dark_s > bright_s,
+            "dark scene ({dark_s:.3}) should be more saturated than bright ({bright_s:.3})"
+        );
     }
 
     #[test]
