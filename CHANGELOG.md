@@ -4,12 +4,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.6] — 2026-12-28
+
+*Portal handshake resilience + clear token on shutdown.*
+
+### Changed
+
+- **Portal handshake retries** (`src/capture/mod.rs` `start()`): up to
+  3 attempts when the portal request fails (`Portal request didn't
+  succeed with no information`), clearing the restore-token file between
+  tries.  A stale token (previous session's PipeWire node destroyed)
+  self-heals instead of failing the start.
+- **Token cleared on shutdown** (`src/main.rs`, `src/capture/mod.rs`):
+  `clear_restore_token()` removes the token file when the app stops
+  (`run_gui` + headless `run`), so the next start shows the dialog
+  instead of restoring a dead node.
+
 ## [0.2.5] — 2026-12-27
 
 *Start hidden in the tray + Liga/Desligar from the tray menu + black → off.*
 
 ### Changed
 
+- **Portal handshake retries** (`src/capture/mod.rs` `start()`): up to
+  3 attempts when the portal request fails (`Portal request didn't
+  succeed with no information`), clearing the restore-token file between
+  tries.  A stale token (previous session's PipeWire node destroyed)
+  self-heals instead of failing the start.  The token file is also
+  cleared on shutdown (`run_gui` / headless `run`).
 - **Black turns the light off** (`src/color/temporal.rs`,
   `src/color/sync.rs`): a pure-black pixel `(0,0,0)` now outputs
   `(0,0,0)` immediately — `AdaptiveSmoother::smooth` skips the blend

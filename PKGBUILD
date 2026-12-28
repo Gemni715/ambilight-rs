@@ -15,7 +15,7 @@
 # package provides cargo/rustc in /usr/bin; on stock Arch install `cargo`.
 
 pkgname=ambilight-rs
-pkgver=0.2.5
+pkgver=0.2.6
 pkgrel=1
 pkgdesc="Native Rust port of the DX Light (Robobloq quiklight) Ambilight/Sync feature for Arch Linux / CachyOS (Wayland)"
 arch=('x86_64')

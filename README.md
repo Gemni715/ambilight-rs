@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.5-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.5-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.2.6-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.6-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
@@ -233,6 +233,16 @@ The window has a single **Liga / Desliga** button (Enter or Space also toggle):
 The capture session stays alive across toggles (the portal is not re-prompted);
 only the sync gate flips. The status panels show the capture state, the
 monitors, the connected devices and a frame counter.
+
+### Portal handshake is resilient (v0.2.6)
+
+The `capture::start()` handshake retries up to **3 times** when the portal
+request fails (`Portal request didn't succeed with no information`): the
+restore-token file is cleared between tries, so each attempt shows the
+dialog fresh.  A stale token (the PipeWire node of the previous session
+was destroyed) therefore self-heals instead of failing the start.  The
+token file is also cleared on shutdown (`run_gui` / headless `run`), so
+the next start never restores a dead node.
 
 ### Black pixels turn the light off (v0.2.5)
 

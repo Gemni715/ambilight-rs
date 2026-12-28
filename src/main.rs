@@ -390,6 +390,9 @@ async fn run(config_arg: &Option<PathBuf>) -> Result<()> {
         _ = tokio::signal::ctrl_c() => {}
         _ = sigterm.recv() => {}
     }
+    // The restore token is session-tied; clear it so the next start
+    // shows the dialog instead of restoring a dead node.
+    capture::clear_restore_token();
     info!("shutting down");
     // `Be()` analogue: turn the lights off and disconnect before exit so the
     // strip visibly powers down (also makes `Restart=on-failure` clean).
@@ -648,7 +651,10 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
     drop(tray);
 
     // Shutdown (the `Be()` analogue): stop the poller, turn the lights off
-    // and disconnect every device.
+    // and disconnect every device.  The restore token is session-tied, so
+    // clear it: the next start shows the dialog instead of restoring a
+    // dead node.
+    capture::clear_restore_token();
     info!("shutting down");
     poller_stop.store(true, Ordering::Relaxed);
     let objs: Vec<Arc<DeviceObject>> = devices.lock().unwrap().clone();

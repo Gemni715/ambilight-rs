@@ -703,6 +703,17 @@ fn save_restore_token(token: &str) {
     }
 }
 
+/// Remove the saved portal restore token.  The token is tied to the
+/// PipeWire node of the current session, so it becomes stale when the
+/// app stops (the node is destroyed).  Clearing it on shutdown forces
+/// the next start to show the dialog instead of silently restoring a
+/// dead node ("Portal request didn't succeed with no information").
+pub fn clear_restore_token() {
+    if let Some(p) = restore_token_path() {
+        let _ = std::fs::remove_file(&p);
+    }
+}
+
 /// Run the portal handshake and start capturing.  Blocks until the portal
 /// selection is made (the user may need to confirm a dialog).  Returns once
 /// the PipeWire thread is running.
@@ -713,32 +724,59 @@ pub async fn start(final_sync_speed_ms: i64) -> Result<CaptureSession> {
         .await
         .context("create screencast session")?;
 
-    let mut select_opts = SelectSourcesOptions::default()
-        .set_cursor_mode(CursorMode::HIDDEN)
-        .set_sources(SourceType::MONITOR)
-        .set_multiple(true)
-        .set_persist_mode(PersistMode::ExplicitlyRevoked);
+    // Retry the portal handshake when the user cancels the dialog (or the
+    // saved restore token went stale): up to 3 attempts, clearing the
+    // token file between tries so each attempt shows the dialog fresh.
+    // A stale token ("Portal request didn't succeed with no information")
+    // therefore self-heals instead of failing the whole start.
+    let mut attempt = 0;
+    let response = loop {
+        let mut select_opts = SelectSourcesOptions::default()
+            .set_cursor_mode(CursorMode::HIDDEN)
+            .set_sources(SourceType::MONITOR)
+            .set_multiple(true)
+            .set_persist_mode(PersistMode::ExplicitlyRevoked);
 
-    // Re-use the saved restore token so the portal can restore the previous
-    // session silently (no dialog) when the backend honours persistence and
-    // the selected monitors still exist.  Invalid/expired tokens are ignored
-    // by the portal (spec: the user is prompted normally).
-    if let Some(saved) = load_restore_token() {
-        debug!("portal: passing saved restore_token (attempting silent restore)");
-        select_opts = select_opts.set_restore_token(saved.as_str());
-    }
+        // Re-use the saved restore token so the portal can restore the
+        // previous session silently (no dialog) when the backend honours
+        // persistence and the selected monitors still exist.  Invalid/
+        // expired tokens are ignored by the portal (spec: the user is
+        // prompted normally).
+        if let Some(saved) = load_restore_token() {
+            debug!("portal: passing saved restore_token (attempting silent restore)");
+            select_opts = select_opts.set_restore_token(saved.as_str());
+        }
 
-    proxy
-        .select_sources(&session, select_opts)
-        .await
-        .context("select_sources")?;
+        let attempt_result = match proxy
+            .select_sources(&session, select_opts)
+            .await
+            .context("select_sources")
+        {
+            Ok(_) => {
+                let started = proxy
+                    .start(&session, None, Default::default())
+                    .await
+                    .context("start screencast");
+                match started {
+                    Ok(t) => t.response().context("start response"),
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        };
 
-    let response = proxy
-        .start(&session, None, Default::default())
-        .await
-        .context("start screencast")?
-        .response()
-        .context("start response")?;
+        match attempt_result {
+            Ok(resp) => break resp,
+            Err(e) => {
+                attempt += 1;
+                clear_restore_token();
+                if attempt >= 3 {
+                    return Err(e);
+                }
+                debug!("portal: start attempt {attempt} failed ({e:#}) — retrying");
+            }
+        }
+    };
 
     // Persist the LATEST restore token.  The token is single-use: every
     // Start() that grants persistence returns a fresh one, which must
