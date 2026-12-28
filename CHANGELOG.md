@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.9] — 2026-12-28
+
+*Exact colour synchronisation: the temporal-smoothing deadband fix.*
+
+### Fixed
+
+- **"Some colours do not sync" (stuck lamps).**  The adaptive smoother kept
+  its state ROUNDED (integer) and blended `prev + (input - prev) * alpha`
+  with `alpha ≥ 0.35`: a 1-unit difference (`prev=100`, `input=101` →
+  `100.36` → rounds back to `100`) stuck the lamp on the OLD colour
+  **forever**; a 2-unit difference stuck one step short (`101` vs `102`).
+  The lamp only moved when the screen changed enough to escape the deadband
+  — exactly the reported symptom ("I change the colours and when the screen
+  reaches a different colour the stuck lamp finally changes").
+  The state is now kept in **FLOAT** (`f32`, unrounded) and **snaps** to the
+  input once the blended output already rounds to it on every channel
+  (`|out - in| ≤ 0.5`).  Result: a steady input is reproduced EXACTLY, ±1
+  changes converge in ~2 frames, near-black tones converge too (previously
+  a `(1,0,0)` pixel over a black state stayed OFF).  Small changes still
+  blend smoothly (the ramp test proves monotone, non-overshooting tracking);
+  black-turns-off-immediately, first-frame passthrough and `Undefined`
+  passthrough are unchanged.  100% Rust, no new dependencies; state per
+  device is 12 bytes/lamp in `f32` (lighter than the previous `Color` clone).
+
+### Tests
+
+- 4 regression tests: `single_unit_change_converges_exactly`,
+  `two_unit_change_converges_exactly`, `near_black_dark_color_converges`,
+  `gradual_changes_stay_smooth`; `converges_to_steady_input` tightened to
+  exact equality.  **134/134** pass, clippy 0/0, fmt clean.
+
 ## [0.2.8] — 2026-12-28
 
 *Full-audit pass: device-constant corrections + verification of the whole

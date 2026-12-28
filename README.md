@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.8-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.8-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.2.9-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.9-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
@@ -440,6 +440,13 @@ Replaces the original 10-frame linear ring average **inside the same
   delta exceeds `threshold` (default 64) — transitions stay snappy.
 * `mode = "ring"` restores the faithful legacy ring average; `"off"` disables
   temporal smoothing entirely.
+* **Exact convergence (v0.2.9):** the smoother keeps its state in FLOAT and
+  snaps to the input once the blended value already rounds to it on every
+  channel.  A steady input is reproduced EXACTLY, and ±1 differences converge
+  in ~2 frames instead of sticking in the rounding deadband of the
+  integer-state version (the "some colours do not sync" fix).  Small changes
+  still blend smoothly — the fix removes the permanent stick, not the
+  smoothing.
 
 ### 3. Narrow-border sampling (`[sampling]`, priorities 1/4)
 

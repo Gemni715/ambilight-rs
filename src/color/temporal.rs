@@ -19,6 +19,19 @@
 //!   near-immediate response without a hard visual cut.
 //! * The first frame for a device passes through unchanged.
 //!
+//! # Exact convergence (v0.2.9)
+//!
+//! The smoothing state is kept in **FLOAT** (unrounded) and the blend runs in
+//! `f32`; only the value sent to the device is rounded.  When the blended
+//! output already rounds to the input on every channel (|out - in| <= 0.5),
+//! the float state **snaps** to the input exactly.  This removes the
+//! ±1 rounding deadband of the integer-state version: with integer state a
+//! 1-unit difference (`prev=100`, `input=101`, `alpha≈0.36` → `100.36` →
+//! rounds back to `100`) stuck the lamp on the OLD colour forever — the
+//! "some colours do not sync" symptom.  With float state + snap the same
+//! change converges to the EXACT input in ~2 frames, and any steady input is
+//! reproduced exactly (no asymptotic residual, no deadband).
+//!
 //! State is keyed by device uuid and persists across frames inside the sync
 //! engine.  The faithful ring remains available via `temporal.mode = "ring"`.
 
@@ -27,8 +40,9 @@ use std::collections::HashMap;
 use super::Color;
 
 pub struct AdaptiveSmoother {
-    /// Previous OUTPUT per device uuid (the smoothing state).
-    state: HashMap<String, Vec<Color>>,
+    /// Previous OUTPUT per device uuid, in FLOAT (unrounded) — the exact
+    /// smoothing state.  `None` = `Undefined` (passes through).
+    state: HashMap<String, Vec<Option<[f32; 3]>>>,
     /// Blend factor for small changes (lower = smoother).  Default 0.35.
     base: f64,
     /// Blend factor for significant scene changes (higher = faster).
@@ -62,69 +76,76 @@ impl AdaptiveSmoother {
     pub fn smooth(&mut self, uuid: &str, input: &[Color]) -> Vec<Color> {
         let prev = self.state.get(uuid);
         let mut out: Vec<Color> = Vec::with_capacity(input.len());
+        let mut new_state: Vec<Option<[f32; 3]>> = Vec::with_capacity(input.len());
 
         for (i, &c) in input.iter().enumerate() {
             let cur = match c {
-                Color::Rgb2 { red, green, blue } => Some((red, green, blue)),
-                Color::Rgb { r, g, b } => Some((r, g, b)),
-                Color::RgbBoth { r, g, b, .. } => Some((r, g, b)),
-                Color::Black => Some((0, 0, 0)),
+                Color::Rgb2 { red, green, blue } => Some([red as f32, green as f32, blue as f32]),
+                Color::Rgb { r, g, b } => Some([r as f32, g as f32, b as f32]),
+                Color::RgbBoth { r, g, b, .. } => Some([r as f32, g as f32, b as f32]),
+                Color::Black => Some([0.0, 0.0, 0.0]),
                 Color::Undefined => None,
             };
 
-            let Some((cr, cg, cb)) = cur else {
+            let Some(cur) = cur else {
                 out.push(c); // Undefined passes through
+                new_state.push(None);
                 continue;
             };
 
             // Black (0,0,0) turns the light off immediately: skip blending
             // with the previous output (a black pixel must be off, not dim).
-            if cr == 0 && cg == 0 && cb == 0 {
+            if cur[0] == 0.0 && cur[1] == 0.0 && cur[2] == 0.0 {
                 out.push(Color::Rgb2 {
                     red: 0,
                     green: 0,
                     blue: 0,
                 });
+                new_state.push(Some([0.0, 0.0, 0.0]));
                 continue;
             }
 
-            let p = prev.and_then(|p| p.get(i)).and_then(|&p| match p {
-                Color::Rgb2 { red, green, blue } => Some((red, green, blue)),
-                Color::Rgb { r, g, b } => Some((r, g, b)),
-                Color::RgbBoth { r, g, b, .. } => Some((r, g, b)),
-                Color::Black => Some((0, 0, 0)),
-                Color::Undefined => None,
-            });
+            let prev_f = prev.and_then(|p| p.get(i).copied()).flatten();
 
-            let (pr, pg, pb) = match p {
-                Some(v) => v,
-                // First frame for this device: pass through.
-                None => {
-                    out.push(Color::Rgb2 {
-                        red: cr,
-                        green: cg,
-                        blue: cb,
-                    });
-                    continue;
-                }
+            let Some(pf) = prev_f else {
+                // First frame for this pixel: pass through exactly.
+                out.push(Color::Rgb2 {
+                    red: cur[0] as i32,
+                    green: cur[1] as i32,
+                    blue: cur[2] as i32,
+                });
+                new_state.push(Some(cur));
+                continue;
             };
 
-            let delta = (cr - pr).abs().max((cg - pg).abs()).max((cb - pb).abs());
-            let t = (delta as f64 / self.threshold as f64).clamp(0.0, 1.0);
-            let alpha = self.base + (self.fast - self.base) * t;
+            let delta = (cur[0] - pf[0])
+                .abs()
+                .max((cur[1] - pf[1]).abs())
+                .max((cur[2] - pf[2]).abs());
+            let t = (delta / self.threshold as f32).clamp(0.0, 1.0);
+            let alpha = (self.base + (self.fast - self.base) * t as f64) as f32;
 
-            let mix = |a: i32, b: i32| -> i32 {
-                let v = a as f64 + (b as f64 - a as f64) * alpha;
-                v.round().clamp(0.0, 255.0) as i32
-            };
+            let mix = |a: f32, b: f32| -> f32 { a + (b - a) * alpha };
+            let of = [mix(pf[0], cur[0]), mix(pf[1], cur[1]), mix(pf[2], cur[2])];
+
+            // Exact convergence: when the blended output already rounds to
+            // the input on every channel, snap the float state to the input
+            // so the lamp reaches the EXACT screen colour (no ±1 deadband,
+            // no asymptotic residual — v0.2.9 "some colours do not sync").
+            let snapped = of
+                .iter()
+                .zip(cur.iter())
+                .all(|(&o, &c)| (o - c).abs() <= 0.5);
+            new_state.push(Some(if snapped { cur } else { of }));
+
             out.push(Color::Rgb2 {
-                red: mix(pr, cr),
-                green: mix(pg, cg),
-                blue: mix(pb, cb),
+                red: of[0].round().clamp(0.0, 255.0) as i32,
+                green: of[1].round().clamp(0.0, 255.0) as i32,
+                blue: of[2].round().clamp(0.0, 255.0) as i32,
             });
         }
 
-        self.state.insert(uuid.to_string(), out.clone());
+        self.state.insert(uuid.to_string(), new_state);
         out
     }
 }
@@ -175,25 +196,114 @@ mod tests {
     }
 
     #[test]
-    fn converges_to_steady_input() {
+    fn converges_to_steady_input_exactly() {
+        // v0.2.9: float state + snap — a steady input is reproduced EXACTLY
+        // (the old integer-state version converged only asymptotically).
         let mut s = AdaptiveSmoother::new(0.35, 0.9, 64);
         let target = rgb(200, 100, 50);
-        s.smooth("u1", &[target]);
-        for _ in 0..10 {
-            // Same input every frame: delta shrinks, alpha -> base, but the
-            // output keeps approaching the target.
+        s.smooth("u1", &[target]); // first frame: pass through
+        for _ in 0..5 {
             let out = s.smooth("u1", &[target]);
-            let _ = out;
-        }
-        let out = s.smooth("u1", &[target]);
-        match out[0] {
-            Color::Rgb2 { red, green, blue } => {
-                assert!((red - 200).abs() <= 2, "red {red}");
-                assert!((green - 100).abs() <= 2, "green {green}");
-                assert!((blue - 50).abs() <= 2, "blue {blue}");
+            match out[0] {
+                Color::Rgb2 { red, green, blue } => {
+                    assert_eq!((red, green, blue), (200, 100, 50), "steady input not exact");
+                }
+                _ => panic!("expected Rgb2"),
             }
+        }
+    }
+
+    #[test]
+    fn single_unit_change_converges_exactly() {
+        // Regression ("some colours do not sync"): the integer-state smoother
+        // had a ±1 rounding deadband — prev=100, input=101 blended to 100.36,
+        // which rounds BACK to 100 and stuck the lamp on the old colour
+        // forever.  With float state + snap the output must reach the exact
+        // input within a few frames.
+        let mut s = AdaptiveSmoother::new(0.35, 0.9, 64);
+        s.smooth("u1", &[rgb(100, 100, 100)]); // first frame: pass through
+        let mut last = rgb(100, 100, 100);
+        for frame in 0..5 {
+            last = s.smooth("u1", &[rgb(101, 100, 100)])[0];
+            match last {
+                Color::Rgb2 { red, .. } => {
+                    if frame >= 2 {
+                        assert_eq!(red, 101, "±1 deadband stuck at {red}");
+                    }
+                }
+                _ => panic!("expected Rgb2"),
+            }
+        }
+        match last {
+            Color::Rgb2 { red, green, blue } => assert_eq!((red, green, blue), (101, 100, 100)),
             _ => panic!("expected Rgb2"),
         }
+    }
+
+    #[test]
+    fn two_unit_change_converges_exactly() {
+        // prev=100, input=102: the old version stuck at 101 forever (each
+        // further ±1 step rounded back).  New version must reach 102 exactly.
+        let mut s = AdaptiveSmoother::new(0.35, 0.9, 64);
+        s.smooth("u1", &[rgb(100, 100, 100)]);
+        let mut last = rgb(100, 100, 100);
+        for _ in 0..6 {
+            last = s.smooth("u1", &[rgb(102, 100, 100)])[0];
+        }
+        match last {
+            Color::Rgb2 { red, green, blue } => assert_eq!((red, green, blue), (102, 100, 100)),
+            _ => panic!("expected Rgb2"),
+        }
+    }
+
+    #[test]
+    fn near_black_dark_color_converges() {
+        // Black state (0,0,0) then a near-black (1,0,0): the deadband used to
+        // keep the lamp OFF while the screen showed (1,0,0).  Must converge.
+        let mut s = AdaptiveSmoother::new(0.35, 0.9, 64);
+        s.smooth("u1", &[rgb(0, 0, 0)]); // black: off immediately
+        let mut last = rgb(0, 0, 0);
+        for _ in 0..4 {
+            last = s.smooth("u1", &[rgb(1, 0, 0)])[0];
+        }
+        match last {
+            Color::Rgb2 { red, green, blue } => assert_eq!((red, green, blue), (1, 0, 0)),
+            _ => panic!("expected Rgb2"),
+        }
+    }
+
+    #[test]
+    fn gradual_changes_stay_smooth() {
+        // The fix must NOT make small changes jump instantly: a slow ramp
+        // still blends (output trails the input by < the deadband, and the
+        // trail converges when the ramp pauses).
+        let mut s = AdaptiveSmoother::new(0.35, 0.9, 64);
+        s.smooth("u1", &[rgb(100, 100, 100)]);
+        let mut prev_out = 100;
+        for step in 1..=10 {
+            let target = 100 + step;
+            let out = s.smooth("u1", &[rgb(target, 100, 100)])[0];
+            let r = match out {
+                Color::Rgb2 { red, .. } => red,
+                _ => panic!("expected Rgb2"),
+            };
+            // Never overshoot the input; always move towards it.
+            assert!(r >= prev_out && r <= target, "step {step}: out {r}");
+            prev_out = r;
+        }
+        // Ramp pauses at 110: must converge to EXACTLY 110 (smoothly —
+        // never overshooting, never decreasing).
+        let mut last = prev_out;
+        for _ in 0..5 {
+            let out = s.smooth("u1", &[rgb(110, 100, 100)])[0];
+            let r = match out {
+                Color::Rgb2 { red, .. } => red,
+                _ => panic!("expected Rgb2"),
+            };
+            assert!(r >= last && r <= 110, "pause: out {r} after {last}");
+            last = r;
+        }
+        assert_eq!(last, 110, "ramp pause not exact");
     }
 
     #[test]
