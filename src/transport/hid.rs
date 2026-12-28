@@ -24,8 +24,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::{
-    chunks, default_value, handle_hid_frame, prefixed, write_fd, SharedState, TransportEvent,
-    DELAY_MS,
+    chunks, default_value, handle_hid_frame, hid_read_action, prefixed, write_fd, ReadAction,
+    SharedState, TransportEvent, DELAY_MS,
 };
 
 pub struct HidTransport {
@@ -117,10 +117,16 @@ impl HidTransport {
                 }
                 let n =
                     unsafe { libc::read(fdv, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-                if n <= 0 {
-                    break; // EOF or error -> device gone
+                let errno = if n < 0 {
+                    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+                } else {
+                    0
+                };
+                match hid_read_action(n, errno) {
+                    ReadAction::Data(len) => handle_hid_frame(&state, &buf[..len]),
+                    ReadAction::Retry => continue, // signal — device still present
+                    ReadAction::Gone => break,     // EOF or real error -> device gone
                 }
-                handle_hid_frame(&state, &buf[..n as usize]);
             }
             // node-hid "error" event -> emit disconnected (only when the exit
             // was NOT an explicit disconnect).

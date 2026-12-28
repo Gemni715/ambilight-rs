@@ -171,6 +171,42 @@ pub fn write_fd(fd: i32, buf: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// What the hidraw reader loop should do after a `libc::read` result.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadAction {
+    /// `n` bytes were read — process `buf[..n]` and keep reading.
+    Data(usize),
+    /// The syscall was interrupted by a signal (`EINTR`) — the device is
+    /// STILL present; retry the read.  Treating EINTR as "device gone"
+    /// emitted a spurious `Disconnected` and dropped the device from the
+    /// registry on every signal (v0.2.11 fix).
+    Retry,
+    /// EOF (`n == 0`) or a real error — the device is gone; stop.
+    Gone,
+}
+
+/// Classify a `libc::read` result for the hidraw reader loops.
+///
+/// Rules:
+///
+///  * `n > 0` — a frame was read -> [`ReadAction::Data`].
+///  * `n == 0` — EOF: hidraw reports device removal as a zero-length read ->
+///    [`ReadAction::Gone`].
+///  * `n < 0` with `EINTR` — interrupted by a signal (e.g. tokio's
+///    SIGTERM/SIGINT handler) -> [`ReadAction::Retry`].
+///  * any other `n < 0` (ENODEV, EIO, …) — real error -> [`ReadAction::Gone`].
+pub fn hid_read_action(n: isize, errno: i32) -> ReadAction {
+    if n > 0 {
+        ReadAction::Data(n as usize)
+    } else if n == 0 {
+        ReadAction::Gone
+    } else if errno == libc::EINTR {
+        ReadAction::Retry
+    } else {
+        ReadAction::Gone
+    }
+}
+
 /// 5786/55883 data handler: `"RB"` or `"SC"` header check + `readUInt8(4)`
 /// guard.  Frames shorter than 5 bytes throw inside `readUInt8(4)` and are
 /// NOT pushed (faithful).  When byte 4 is 241, `reportSyncScreen` is emitted
@@ -202,4 +238,24 @@ pub fn handle_hid_frame(state: &Arc<SharedState>, frame: &[u8]) {
         }));
     }
     state.push_data(frame);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hid_read_action_classifies_results() {
+        // Data frames keep the loop going.
+        assert_eq!(hid_read_action(5, 0), ReadAction::Data(5));
+        assert_eq!(hid_read_action(1024, 0), ReadAction::Data(1024));
+        // EOF (hidraw reports removal as a zero-length read) -> gone.
+        assert_eq!(hid_read_action(0, 0), ReadAction::Gone);
+        // EINTR -> retry (v0.2.11: a signal must NOT look like a disconnect).
+        assert_eq!(hid_read_action(-1, libc::EINTR), ReadAction::Retry);
+        // Real errors -> gone.
+        assert_eq!(hid_read_action(-1, libc::ENODEV), ReadAction::Gone);
+        assert_eq!(hid_read_action(-1, libc::EIO), ReadAction::Gone);
+        assert_eq!(hid_read_action(-1, 0), ReadAction::Gone);
+    }
 }

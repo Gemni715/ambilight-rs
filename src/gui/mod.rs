@@ -282,6 +282,36 @@ pub fn create_tray() -> Option<tray_icon::TrayIcon> {
     }
 }
 
+/// Create the tray icon, retrying while no StatusNotifier host is available.
+///
+/// On a slow boot the panel (and its StatusNotifierWatcher) may register a
+/// few seconds AFTER the service starts; a single [`create_tray`] attempt
+/// would then fall back to the visible-window behaviour even though the tray
+/// appears moments later.  This retries every 250 ms until `max_wait` elapses
+/// (v0.2.11, mission priorities 6/8: reliable background autostart).  Returns
+/// `None` only when the host never appears within the wait.
+pub async fn create_tray_with_retry(max_wait: Duration) -> Option<tray_icon::TrayIcon> {
+    let deadline = std::time::Instant::now() + max_wait;
+    let mut attempt = 0u32;
+    loop {
+        match create_tray() {
+            Some(tray) => {
+                if attempt > 0 {
+                    info!("tray icon registered after {} attempt(s)", attempt + 1);
+                }
+                return Some(tray);
+            }
+            None => {
+                if std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+}
+
 /// Procedurally generate the tray icon RGBA buffer: a dark rounded tile
 /// with a gradient ambilight border (mirrors `packaging/ambilight-rs.svg`).
 /// Generated in-code because `Icon::from_path` is Windows-only and the
@@ -630,7 +660,10 @@ pub async fn run(
                     if !capture_started {
                         set_capture_state(&shared, CaptureState::Starting);
                         info!("GUI: Liga — iniciando captura (portal)");
-                        match capture::start(final_sync_speed_ms).await {
+                        // The shared switch gates the PipeWire thread too:
+                        // while Desligado the capture skips all pixel work
+                        // (v0.2.11 efficiency).
+                        match capture::start(final_sync_speed_ms, shared.on.clone()).await {
                             Ok(s) => {
                                 *monitors.lock().unwrap() = s.monitors.lock().unwrap().clone();
                                 // Devices were registered before this capture

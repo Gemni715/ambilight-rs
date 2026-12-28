@@ -32,7 +32,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::{
-    chunks, default_value, prefixed, write_fd, zero50, SharedState, TransportEvent, DELAY_MS,
+    chunks, default_value, hid_read_action, prefixed, write_fd, zero50, ReadAction, SharedState,
+    TransportEvent, DELAY_MS,
 };
 
 pub struct HidRbTransport {
@@ -112,10 +113,16 @@ impl HidRbTransport {
                 }
                 let n =
                     unsafe { libc::read(fdv, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-                if n <= 0 {
-                    break;
+                let errno = if n < 0 {
+                    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+                } else {
+                    0
+                };
+                match hid_read_action(n, errno) {
+                    ReadAction::Data(len) => handle_rb_frame(&state, &buf[..len]),
+                    ReadAction::Retry => continue, // signal — device still present
+                    ReadAction::Gone => break,     // EOF or real error -> device gone
                 }
-                handle_rb_frame(&state, &buf[..n as usize]);
             }
             if !stop.load(Ordering::Relaxed) {
                 state.emit(TransportEvent::Disconnected(state.get_path()));

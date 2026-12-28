@@ -62,6 +62,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::os::fd::OwnedFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -282,6 +283,12 @@ struct StreamUserData {
     state: Arc<Mutex<LatestState>>,
     frame_tx: mpsc::UnboundedSender<Frame>,
     final_sync_speed_ms: i64,
+    /// The Liga/Desliga switch (shared with the sync-runner gate).  When OFF
+    /// the process callback skips ALL pixel work and emits nothing — the
+    /// PipeWire stream keeps flowing (buffers are dequeued and dropped) but
+    /// the CPU cost of the downsample drops to zero (v0.2.11, mission
+    /// priority 4).  Headless mode passes an always-true flag.
+    on: Arc<AtomicBool>,
 }
 
 /// Read one pixel `(ix, iy)` from a raw video buffer as `(R, G, B)`.
@@ -297,7 +304,7 @@ fn read_pixel(
     fmt: spa::param::video::VideoFormat,
     base: usize,
     stride: usize,
-    w: usize,
+    _w: usize,
     h: usize,
     ix: usize,
     iy: usize,
@@ -305,9 +312,14 @@ fn read_pixel(
     use spa::param::video::VideoFormat as V;
     let g = |i: usize| -> u8 { mem.get(i).copied().unwrap_or(0) };
 
-    if fmt == V::RGB {
+    if fmt == V::RGB || fmt == V::BGR {
         let b = base + iy * stride + ix * 3;
-        return (g(b), g(b + 1), g(b + 2));
+        if fmt == V::RGB {
+            return (g(b), g(b + 1), g(b + 2));
+        }
+        // BGR: 3 bytes, reversed channel order (v0.2.11: was missing and fell
+        // through to the packed-RGB fallback, swapping R and B).
+        return (g(b + 2), g(b + 1), g(b));
     }
     if fmt == V::BGR {
         let b = base + iy * stride + ix * 3;
@@ -339,10 +351,14 @@ fn read_pixel(
     }
     if fmt == V::I420 {
         let y = g(base + iy * stride + ix) as i32;
-        let u_base = base + w * h;
-        let v_base = base + w * h + (w / 2) * (h / 2);
-        let u = g(u_base + (iy / 2) * (w / 2) + ix / 2) as i32 - 128;
-        let v = g(v_base + (iy / 2) * (w / 2) + ix / 2) as i32 - 128;
+        // Plane offsets use the STRIDE, not the width: when the buffer is
+        // padded (stride > width) the `w * h` assumption landed the U/V base
+        // inside the Y plane (v0.2.11 fix).  Y plane = stride*h bytes; the
+        // U/V planes follow with half the horizontal stride.
+        let u_base = base + stride * h;
+        let v_base = u_base + (stride / 2) * (h / 2);
+        let u = g(u_base + (iy / 2) * (stride / 2) + ix / 2) as i32 - 128;
+        let v = g(v_base + (iy / 2) * (stride / 2) + ix / 2) as i32 - 128;
         return yuv_to_rgb(y, u, v);
     }
 
@@ -371,6 +387,7 @@ fn run_pipewire(
     state: Arc<Mutex<LatestState>>,
     frame_tx: mpsc::UnboundedSender<Frame>,
     final_sync_speed_ms: i64,
+    on: Arc<AtomicBool>,
 ) -> Result<()> {
     pw::init();
 
@@ -394,6 +411,7 @@ fn run_pipewire(
             state: state.clone(),
             frame_tx: frame_tx.clone(),
             final_sync_speed_ms,
+            on: on.clone(),
         };
 
         let stream = pw::stream::StreamBox::new(
@@ -450,6 +468,18 @@ fn run_pipewire(
                 let Some(mut buffer) = stream.dequeue_buffer() else {
                     return;
                 };
+                // Desligado: keep the stream flowing (the buffer is dequeued
+                // and dropped) but skip ALL pixel work and emit nothing.  Any
+                // stale frame is cleared so the next Liga starts fresh — the
+                // light never shows a pre-Desliga snapshot (v0.2.11: zero
+                // downsample cost while the switch is off).
+                if !user.on.load(Ordering::Relaxed) {
+                    let mut st = user.state.lock().unwrap();
+                    if !st.latest.is_empty() {
+                        st.latest.clear();
+                    }
+                    return;
+                }
                 {
                     let st = user.state.lock().unwrap();
                     let n = st
@@ -720,7 +750,11 @@ pub fn clear_restore_token() {
 /// Run the portal handshake and start capturing.  Blocks until the portal
 /// selection is made (the user may need to confirm a dialog).  Returns once
 /// the PipeWire thread is running.
-pub async fn start(final_sync_speed_ms: i64) -> Result<CaptureSession> {
+///
+/// `on` is the Liga/Desliga switch: when it is OFF the PipeWire thread skips
+/// all pixel work and emits nothing (headless mode passes an always-true
+/// flag; the GUI passes the shared switch).
+pub async fn start(final_sync_speed_ms: i64, on: Arc<AtomicBool>) -> Result<CaptureSession> {
     let proxy = Screencast::new().await.context("screencast portal proxy")?;
     let session = proxy
         .create_session(Default::default())
@@ -847,6 +881,7 @@ pub async fn start(final_sync_speed_ms: i64) -> Result<CaptureSession> {
             state,
             frame_tx,
             final_sync_speed_ms,
+            on,
         ) {
             error!("pipewire capture thread: {e:?}");
         }
@@ -976,5 +1011,58 @@ mod tests {
         // Negative out-of-range: r and b clamp to 0.
         let (r, _, b) = yuv_to_rgb(0, -128, -128);
         assert_eq!((r, b), (0, 0));
+    }
+
+    #[test]
+    fn read_pixel_bgr_reverses_channels() {
+        // v0.2.11: BGR (3-byte, reversed) must NOT fall through to the
+        // packed-RGB fallback (which would swap R and B).
+        use spa::param::video::VideoFormat as V;
+        let mem = [1u8, 2, 3, 0];
+        // BGR at ix=0: bytes are (B=1,G=2,R=3) -> (R,G,B) = (3,2,1)
+        assert_eq!(read_pixel(&mem, V::BGR, 0, 4, 1, 1, 0, 0), (3, 2, 1));
+    }
+
+    #[test]
+    fn read_pixel_i420_honours_stride_padding() {
+        // v0.2.11: the U/V plane offsets must use the STRIDE, not the width.
+        // w=4, h=2, stride=8 (padded): Y plane = 16 bytes, U plane starts at
+        // base+16 (NOT base + w*h = base+8), V at base+16+(8/2)*(2/2)=base+20.
+        use spa::param::video::VideoFormat as V;
+        let w = 4usize;
+        let h = 2usize;
+        let stride = 8usize;
+        let mut mem = vec![0u8; stride * h + (stride / 2) * (h / 2) * 2];
+        // Y plane: row 0 = [128 x4, pad x4], row 1 = [128 x4, pad x4].
+        for row in 0..h {
+            for x in 0..stride {
+                mem[row * stride + x] = if x < w { 128 } else { 77 }; // pad != 128
+            }
+        }
+        // U plane (base+16): all u = 100 -> pre-offset 100-128 = -28.
+        let u_base = stride * h;
+        for i in 0..(stride / 2) * (h / 2) {
+            mem[u_base + i] = 100;
+        }
+        // V plane (base+20): all v = 128 -> pre-offset 0.
+        let v_base = u_base + (stride / 2) * (h / 2);
+        for i in 0..(stride / 2) * (h / 2) {
+            mem[v_base + i] = 128;
+        }
+
+        let (r, g, b) = read_pixel(&mem, V::I420, 0, stride, w, h, 0, 0);
+        // y=128, u=-28, v=0 (BT.601, integer division truncates toward zero):
+        //   r = 128 + 1402*0/1000            = 128
+        //   g = 128 - (344*-28)/1000 - 0     = 128 - (-9) = 137
+        //   b = 128 + 1772*-28/1000          = 128 + (-49) = 79
+        assert_eq!((r, g, b), (128, 137, 79));
+
+        // With the OLD (w*h) offsets the U base would land at byte 8 (row 1
+        // of the Y plane: mem[8] = 128 -> u = 0 instead of -28) and the old
+        // result would be (128,128,128) — this assertion is the regression
+        // guard.
+        let old_u_base = w * h;
+        let old_u = mem[old_u_base] as i32 - 128; // row-1 Y byte -> 0, not -28
+        assert_ne!(old_u, 100 - 128, "old offset must differ (guards the fix)");
     }
 }

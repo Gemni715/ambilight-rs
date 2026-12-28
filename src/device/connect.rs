@@ -12,13 +12,13 @@
 //! "not saved" branch of `addDevice` is the one ported, with the TOML override
 //! applied on top (it acts as the saved device for `displayId`/geometry knobs).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::time::sleep;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::{
     ble_location_convert, ble_wire_map_convert, check_device_type, is_in_valid_uuid, join_decimal,
@@ -462,6 +462,10 @@ impl DeviceRegistrar {
 #[derive(Clone)]
 pub struct ConnectSingleton {
     pub devices: DeviceRegistry,
+    /// Paths currently being connected (v0.2.11): concurrent `autoConnect`
+    /// calls (the 2 s initial run racing a hotplug-triggered run) claim a
+    /// path before connecting it, so the same device is never opened twice.
+    inflight: Arc<Mutex<HashSet<String>>>,
     events: EventTx,
     packet_id: SharedPacketId,
     config: AppConfig,
@@ -476,6 +480,7 @@ impl ConnectSingleton {
     ) -> Self {
         Self {
             devices,
+            inflight: Arc::new(Mutex::new(HashSet::new())),
             events,
             packet_id,
             config,
@@ -492,6 +497,10 @@ impl ConnectSingleton {
 
     /// 96439 `autoConnect(e)` — exact port.  `registrar.add_device` replaces
     /// `e.webContents.send("getDeviceData", I)`.
+    ///
+    /// v0.2.11 addition: each path is CLAIMED in [`ConnectSingleton::inflight`]
+    /// before connecting, so two concurrent `autoConnect` runs (the 2 s initial
+    /// one racing a hotplug-triggered one) never open the same device twice.
     pub async fn auto_connect(&self, registrar: &DeviceRegistrar) {
         let mut list = ConnManager::list();
 
@@ -509,10 +518,18 @@ impl ConnectSingleton {
                 }
             }
 
+            // Claim the path (another concurrent autoConnect may hold it).
+            if !self.inflight.lock().unwrap().insert(u.path.clone()) {
+                debug!(path = %u.path, "autoConnect: path already in flight, skipping");
+                continue;
+            }
+
             // Per-device try/catch.
             if let Err(e) = self.connect_one(u, registrar).await {
                 warn!(path = %u.path, error = %e, "device connect error");
             }
+
+            self.inflight.lock().unwrap().remove(&u.path);
         }
     }
 
@@ -626,8 +643,13 @@ impl ConnectSingleton {
             cd.set_version(&dd.version);
         }
 
-        // `if(this.devices.some(e => e.uuid === w)) return` — uuid dedupe (exits
-        // the ENTIRE autoConnect; quirk preserved).
+        // `if(this.devices.some(e => e.uuid === w)) return` — uuid dedupe.
+        // DOCUMENTED DEVIATION (v0.2.11): in the original the `return` exits
+        // the ENTIRE autoConnect (later devices in the list are skipped this
+        // round); this port returns from `connect_one` and the loop CONTINUES
+        // — strictly more robust (the next hotplug round converges anyway, and
+        // the stale duplicate object is never matched because entries are
+        // uuid-deduped by the registrar and `T` looks objects up by path).
         {
             let devices = self.devices.lock().unwrap();
             // The device object's uuid is set by getDeviceFullInfo; read it back.

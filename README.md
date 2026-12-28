@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.10-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.10-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.2.11-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.11-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change

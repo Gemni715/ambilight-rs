@@ -163,17 +163,24 @@ fn load_config(explicit: Option<&Path>) -> (PathBuf, AppConfig) {
 // single-instance lock (mission priority 6)
 // ---------------------------------------------------------------------------
 
-/// Non-blocking `flock` on `$XDG_RUNTIME_DIR/ambilight-rs.lock` (or `/tmp` when
-/// `XDG_RUNTIME_DIR` is unset).  The lock is per-user and released
-/// automatically by the kernel when the process exits — even on crash — so no
-/// stale-lock recovery is needed.
+/// Non-blocking `flock` on `$XDG_RUNTIME_DIR/ambilight-rs.lock`.  When
+/// `XDG_RUNTIME_DIR` is unset the fallback is `/tmp/ambilight-rs-<uid>.lock`
+/// — PER-USER, so two users on one machine never collide on the world-writable
+/// `/tmp` (v0.2.11).  The lock is per-user and released automatically by the
+/// kernel when the process exits — even on crash — so no stale-lock recovery
+/// is needed.
 ///
 /// Returns `Ok(Some(file))` when this instance acquired the lock (the caller
 /// must keep the file alive), or `Ok(None)` when another instance already
 /// holds it.
 fn try_instance_lock() -> Result<Option<std::fs::File>> {
-    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    let path = Path::new(&dir).join("ambilight-rs.lock");
+    let path = match std::env::var("XDG_RUNTIME_DIR") {
+        Ok(dir) => Path::new(&dir).join("ambilight-rs.lock"),
+        Err(_) => {
+            let uid = unsafe { libc::getuid() };
+            PathBuf::from(format!("/tmp/ambilight-rs-{uid}.lock"))
+        }
+    };
     let file = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -324,7 +331,9 @@ async fn run(config_arg: &Option<PathBuf>) -> Result<()> {
     }
 
     // Start Wayland capture (blocks until the portal selection is confirmed).
-    let session = capture::start(final_sync_speed_ms)
+    // Headless mode is always "on" — the capture gate flag never blocks.
+    let capture_on = Arc::new(AtomicBool::new(true));
+    let session = capture::start(final_sync_speed_ms, capture_on)
         .await
         .context("screen capture (portal/PipeWire)")?;
 
@@ -589,9 +598,10 @@ async fn run_gui(config_arg: &Option<PathBuf>, auto_on: bool) -> Result<()> {
 
     // System tray (mission: close-to-tray on X).  Created once, OUTSIDE
     // eframe, and held for the whole run_gui lifetime — `TrayIcon::drop`
-    // removes the icon.  If no StatusNotifier host is available, fall back
-    // to the old behaviour (closing the window exits the app).
-    let tray = gui::create_tray();
+    // removes the icon.  Retries for up to 10 s while the panel is still
+    // booting; only when no StatusNotifier host ever appears does it fall
+    // back to the old behaviour (closing the window exits the app).
+    let tray = gui::create_tray_with_retry(Duration::from_secs(10)).await;
 
     // Start hidden in the tray (mission: start minimized in the tray):
     // the window is NOT opened on launch — the process goes straight to
@@ -686,9 +696,24 @@ async fn run_gui(config_arg: &Option<PathBuf>, auto_on: bool) -> Result<()> {
     Ok(())
 }
 
+/// True when any discovered path has no registered device object — i.e. a new
+/// device OR a same-path reconnect after the `Disconnected` event removed the
+/// object (v0.2.11 hotplug detection).
+fn any_unregistered(cur: &HashMap<String, u16>, registered: &[String]) -> bool {
+    cur.keys().any(|p| !registered.iter().any(|r| r == p))
+}
+
 /// Poll `ConnManager::list()` and react to changes:
 ///  * attach  -> debounce 1500 ms -> `autoConnect`
 ///  * dongle detach -> remove all BLE-type device objects + entries.
+///
+/// v0.2.11: the "new device" detection is REGISTRY-BASED — every discovered
+/// path WITHOUT a registered device object schedules a debounced `autoConnect`.
+/// This also catches a same-path unplug+replug inside the 500 ms poll window
+/// (the `Disconnected` event removed the object, so the path is unregistered
+/// again -> re-connect) and self-heals connect failures (an unregistered path
+/// retriggers `autoConnect` until it registers).  The prev/cur diff is kept
+/// only for the dongle-detach detection.
 async fn hotplug_watcher(
     singleton: ConnectSingleton,
     registrar: Arc<DeviceRegistrar>,
@@ -708,6 +733,22 @@ async fn hotplug_watcher(
             .into_iter()
             .map(|d| (d.path.clone(), d.product_id))
             .collect();
+
+        // Registry-based detection: any discovered path without a registered
+        // device object schedules a debounced autoConnect (first detection
+        // only — the pending window is NOT refreshed, so the fire happens
+        // 1500 ms after the first sighting; a failed connect leaves the path
+        // unregistered and re-arms the timer, self-healing).  Runs EVERY poll
+        // (before the prev/cur move below).
+        if pending_since.is_none() {
+            let registered: Vec<String> = {
+                let devices = devices.lock().unwrap();
+                devices.iter().map(|d| d.path()).collect()
+            };
+            if any_unregistered(&cur, &registered) {
+                pending_since = Some(Instant::now());
+            }
+        }
 
         if cur != prev {
             // Dongle detach: previous list had the dongle, current does not.
@@ -729,17 +770,10 @@ async fn hotplug_watcher(
                     entries.lock().unwrap().retain(|e| e.path != *path);
                 }
             }
-
-            // Any new path -> schedule a debounced autoConnect.
-            let has_new = cur.keys().any(|p| !prev.contains_key(p));
-            if has_new {
-                pending_since = Some(Instant::now());
-            }
-
             prev = cur;
         }
 
-        // Debounce: fire autoConnect once 1500 ms after the last change.
+        // Debounce: fire autoConnect once 1500 ms after the detection.
         if let Some(since) = pending_since {
             if since.elapsed() >= Duration::from_millis(1500) {
                 pending_since = None;
@@ -882,5 +916,35 @@ mod tests {
             cli.command.is_none(),
             "no subcommand must default to the GUI"
         );
+    }
+
+    #[test]
+    fn any_unregistered_detects_new_and_reconnected_paths() {
+        let registered = vec!["/dev/hidraw0".to_string(), "aabbccddeeff".to_string()];
+
+        // All discovered paths registered -> nothing to do.
+        let cur: HashMap<String, u16> = HashMap::from([
+            ("/dev/hidraw0".to_string(), 0xFE07u16),
+            ("aabbccddeeff".to_string(), 0x5555u16),
+        ]);
+        assert!(!any_unregistered(&cur, &registered));
+
+        // A NEW path (not in the registry) -> schedule autoConnect.
+        let mut cur2 = cur.clone();
+        cur2.insert("/dev/hidraw1".to_string(), 0xFE07u16);
+        assert!(any_unregistered(&cur2, &registered));
+
+        // SAME-PATH reconnect: /dev/hidraw0 was unplugged+replugged inside the
+        // poll window; the Disconnected event removed the object, so the path
+        // is NOT registered -> re-connect is scheduled (v0.2.11 fix).
+        let cur3: HashMap<String, u16> = HashMap::from([("/dev/hidraw0".to_string(), 0xFE07u16)]);
+        let registered_without_0: Vec<String> = vec!["aabbccddeeff".to_string()];
+        assert!(any_unregistered(&cur3, &registered_without_0));
+
+        // Empty registry + any device -> schedule.
+        assert!(any_unregistered(&cur, &[]));
+
+        // No devices discovered -> nothing.
+        assert!(!any_unregistered(&HashMap::new(), &registered));
     }
 }

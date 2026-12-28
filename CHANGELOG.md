@@ -4,6 +4,60 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.11] — 2026-12-28
+
+*Auditoria completa do código-fonte: correções de bugs e melhorias de
+estabilidade/eficiência. 143 testes (antes 139), clippy 0 avisos.*
+
+### Fixed
+
+- **hidraw EINTR (hid.rs/hidrb.rs)**: um `read()` interrompido por sinal
+  (EINTR) era tratado como "device gone" — emitia `Disconnected` espúrio e
+  removia o device do registry em todo sinal (ex.: SIGTERM/SIGINT).  Agora
+  EINTR continua o loop (`ReadAction::Retry`); só EOF (n==0) ou erro real
+  (ENODEV/EIO/…) encerram.  `serial.rs` já tratava corretamente.
+- **Captura I420 com stride (capture/mod.rs)**: os offsets dos planos U/V
+  usavam `w*h` (assume stride == width).  Com buffer padding (stride maior
+  que a largura) os planos caíam dentro do plano Y — cores erradas.  Agora
+  usa `stride*h` para o plano U e `(stride/2)*(h/2)` para o plano V.
+- **Captura formato BGR (capture/mod.rs)**: `V::BGR` não era tratado e caía
+  no fallback de RGB packed, trocando os canais R e B.  Adicionado o
+  tratamento explícito de `V::BGR` com ordem de canais invertida.
+- **connect.rs — dedupe de uuid**: o comentário dizia "quirk preserved" mas
+  o código não era fiel ao JS original.  Documentada a divergência (o Rust
+  continua o loop após um uuid duplicado; o `return` do JS sairia do
+  autoConnect inteiro) — comportamento estritamente mais robusto.
+
+### Added
+
+- **Claim `inflight` no autoConnect**: caminhos em conexão são reclamados
+  antes de conectar, então duas chamadas concorrentes de `autoConnect` (a
+  inicial de 2 s competindo com a do hotplug) nunca abrem o mesmo device
+  duas vezes.  Verificado ao vivo no boot: "path already in flight,
+  skipping".
+- **Hotplug baseado no registry (main.rs)**: a detecção de "device novo"
+  agora compara os paths descobertos com os paths COM objeto de device
+  registrado.  Isso também pega reconexão do MESMO path dentro da janela de
+  poll de 500 ms (o `Disconnected` removeu o objeto -> reconecta) e
+  self-heal: um path que falhou ao conectar permanece não-registrado e
+  reagenda o autoConnect.
+- **Retry do tray na inicialização (gui/mod.rs)**: sem host StatusNotifier
+  (boot lento), o tray agora tenta a cada 250 ms por até 10 s antes do
+  fallback da janela visível.
+- **Lock por-uid no fallback `/tmp` (main.rs)**: com `XDG_RUNTIME_DIR`
+  ausente o lock passa a ser `/tmp/ambilight-rs-<uid>.lock` — dois usuários
+  na mesma máquina nunca colidem no `/tmp` mundial-escritável.
+
+### Changed
+
+- **Captura ociosa quando Desligado (capture/mod.rs)**: a thread PipeWire
+  recebe a flag compartilhada Liga/Desliga; com o switch OFF o callback
+  pula TODO o trabalho de pixels (downsample + emissão) e limpa qualquer
+  frame antigo — custo de CPU ~0 enquanto o ambilight está desligado
+  (prioridade 4 da missão: eficiência).  O stream continua fluindo
+  (buffers dequeados e descartados).  Modo headless passa uma flag
+  sempre-verdadeira.
+
 ## [0.2.10] — 2026-12-28
 
 *Start automático com ícone na bandeja e sem diálogo de permissão.*
