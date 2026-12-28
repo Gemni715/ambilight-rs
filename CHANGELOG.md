@@ -4,6 +4,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.5] — 2026-12-27
+
+*Start hidden in the tray + Liga/Desligar from the tray menu + black → off.*
+
+### Changed
+
+- **Black turns the light off** (`src/color/temporal.rs`,
+  `src/color/sync.rs`): a pure-black pixel `(0,0,0)` now outputs
+  `(0,0,0)` immediately — `AdaptiveSmoother::smooth` skips the blend
+  with the previous output and `ring_average` skips the ring mean.
+  Previously black pixels stayed dimly lit with the previous frame's
+  colour.  The `dark_lift` / gamma / saturation steps already preserved
+  pure black; near-black tones are still lifted (dimly lit).
+
+### Added
+
+- **Start hidden in the tray** (`src/main.rs` `run_gui`): on launch the
+  window is NOT opened — the process goes straight to the hidden wait loop
+  (the first `gui::launch()` is skipped via a `first_launch` flag). The
+  switch starts Desligado (OFF) and the capture starts only on the first
+  Liga, so the lights stay off until activated. Without a StatusNotifier
+  host the app falls back to the old behaviour (window opens immediately,
+  closing it exits).
+- **Tray menu "Ligar/Desligar"** (`src/gui/mod.rs`): a third context-menu
+  item (stable id `ligar_desliga`) toggles the Liga/Desliga switch without
+  opening the window — `TrayAction::Toggle` → `GuiShared::toggle()` (flip
+  `on` + `send_set_on`), the same path as the GUI button / Enter-Space.
+  Drained both from the hidden wait loop and from `GuiApp::ui()` while the
+  window is visible.
+
 ## [0.2.4] — 2026-12-27
 
 *Vivid colour preset + close-to-tray on X (system tray, pure-Rust SNI/ksni).*

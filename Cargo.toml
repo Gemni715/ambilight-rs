@@ -1,6 +1,6 @@
 [package]
 name = "ambilight-rs"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "Native Rust port of the DX Light (Robobloq quiklight) Ambilight/Sync feature for Arch Linux / CachyOS (Wayland)"
 license = "MIT"

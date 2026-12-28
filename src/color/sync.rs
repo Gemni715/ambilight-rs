@@ -72,7 +72,27 @@ pub fn ring_average(
 
     let t_f = t as f64;
     let mut out: Vec<Color> = Vec::with_capacity(r);
+    // The frame just pushed (the current sample) — black pixels turn the
+    // light off immediately, skipping the ring mean.
+    let current = ring.last();
     for idx in 0..r {
+        let is_black = match current.and_then(|f| f.get(idx)).copied() {
+            Some(Color::Rgb2 { red, green, blue }) => red == 0 && green == 0 && blue == 0,
+            Some(Color::RgbBoth {
+                red, green, blue, ..
+            }) => red == 0 && green == 0 && blue == 0,
+            Some(Color::Rgb { r, g, b }) => r == 0 && g == 0 && b == 0,
+            Some(Color::Black) => true,
+            _ => false,
+        };
+        if is_black {
+            out.push(Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0,
+            });
+            continue;
+        }
         let red = if acc_r[idx].is_nan() {
             0
         } else {
@@ -167,6 +187,39 @@ mod tests {
             out,
             vec![Color::Rgb2 {
                 red: 16,
+                green: 0,
+                blue: 0
+            }]
+        );
+    }
+
+    #[test]
+    fn black_turns_off_immediately() {
+        let mut map = HashMap::new();
+        ring_average(
+            &mut map,
+            "u",
+            vec![Color::Rgb2 {
+                red: 255,
+                green: 255,
+                blue: 255,
+            }],
+        );
+        // Current pixel is black: output must be black, not the mean with
+        // the previous bright frame (which would leave the light dimly lit).
+        let out = ring_average(
+            &mut map,
+            "u",
+            vec![Color::Rgb2 {
+                red: 0,
+                green: 0,
+                blue: 0,
+            }],
+        );
+        assert_eq!(
+            out,
+            vec![Color::Rgb2 {
+                red: 0,
                 green: 0,
                 blue: 0
             }]

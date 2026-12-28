@@ -568,16 +568,30 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
     // to the old behaviour (closing the window exits the app).
     let tray = gui::create_tray();
 
+    // Start hidden in the tray (mission: start minimized in the tray):
+    // the window is NOT opened on launch — the process goes straight to
+    // the hidden wait loop below, with the switch Desligado (OFF).  The
+    // window opens only when the user clicks "Abrir a interface" (or
+    // left-clicks the tray icon), and the switch is toggled from the
+    // tray menu ("Ligar/Desligar") without opening the window.
     // X closes the window for real (eframe's run() returns; the process
     // stays alive and the capture/sync pipeline keeps running).  While
     // hidden we wait for tray events: "Abrir"/left-click re-opens the window
     // (eframe reuses its thread-local event loop, so re-running is
-    // supported), "Fechar tudo"/SIGTERM/Ctrl+C shuts everything down.
+    // supported), "Ligar/Desligar" toggles the switch, and
+    // "Fechar tudo"/SIGTERM/Ctrl+C shuts everything down.
+    let mut first_launch = true;
     loop {
         if shared.quit.load(Ordering::Relaxed) {
             break;
         }
-        gui::launch(gui_shared.clone()).map_err(|e| anyhow::anyhow!("gui: {e}"))?;
+        // No StatusNotifier host (tray.is_none()) falls back to the old
+        // behaviour: open the window immediately (closing it exits).
+        if !first_launch || tray.is_none() {
+            gui::launch(gui_shared.clone()).map_err(|e| anyhow::anyhow!("gui: {e}"))?;
+        }
+        let was_first = first_launch;
+        first_launch = false;
 
         if shared.quit.load(Ordering::Relaxed) {
             break; // SIGTERM / Ctrl+C / "Fechar tudo" while visible
@@ -588,7 +602,11 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
         }
 
         // --- hidden: wait for tray/menu events -----------------------------
-        info!("GUI closed to tray — running in the background");
+        if was_first {
+            info!("GUI started in tray (window hidden) — running in the background");
+        } else {
+            info!("GUI closed to tray — running in the background");
+        }
 
         // Test hook (`AMBILIGHT_TEST_AUTO_REOPEN_MS`): re-open the window
         // once after the configured delay, so the live smoke test can drive
@@ -615,6 +633,7 @@ async fn run_gui(config_arg: &Option<PathBuf>) -> Result<()> {
                     shared.quit.store(true, Ordering::Relaxed);
                     break;
                 }
+                gui::TrayAction::Toggle => shared.toggle(),
                 gui::TrayAction::None => {}
             }
             sleep(Duration::from_millis(50)).await;

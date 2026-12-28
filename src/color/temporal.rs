@@ -77,6 +77,17 @@ impl AdaptiveSmoother {
                 continue;
             };
 
+            // Black (0,0,0) turns the light off immediately: skip blending
+            // with the previous output (a black pixel must be off, not dim).
+            if cr == 0 && cg == 0 && cb == 0 {
+                out.push(Color::Rgb2 {
+                    red: 0,
+                    green: 0,
+                    blue: 0,
+                });
+                continue;
+            }
+
             let p = prev.and_then(|p| p.get(i)).and_then(|&p| match p {
                 Color::Rgb2 { red, green, blue } => Some((red, green, blue)),
                 Color::Rgb { r, g, b } => Some((r, g, b)),
@@ -183,6 +194,16 @@ mod tests {
             }
             _ => panic!("expected Rgb2"),
         }
+    }
+
+    #[test]
+    fn black_turns_off_immediately() {
+        let mut s = AdaptiveSmoother::new(0.35, 0.9, 64);
+        s.smooth("u1", &[rgb(255, 255, 255)]);
+        // Current pixel is black: output must be black, not a blend of the
+        // previous bright output (which would leave the light dimly lit).
+        let out = s.smooth("u1", &[rgb(0, 0, 0)]);
+        assert_eq!(out[0], rgb(0, 0, 0));
     }
 
     #[test]

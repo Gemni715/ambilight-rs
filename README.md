@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.4-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.4-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.2.5-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.2.5-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
@@ -234,14 +234,32 @@ The capture session stays alive across toggles (the portal is not re-prompted);
 only the sync gate flips. The status panels show the capture state, the
 monitors, the connected devices and a frame counter.
 
-### Close-to-tray (v0.2.4)
+### Black pixels turn the light off (v0.2.5)
 
-Pressing the window's **X** closes it for real, but the app keeps running in
-the background: the capture/sync pipeline stays alive (Liga keeps syncing) and
-a small **system-tray icon** appears in the taskbar's tray area (pure-Rust
-SNI/ksni over D-Bus — no GTK, no libappindicator, no XWayland):
+When a sampled pixel is **pure black (0,0,0)**, the corresponding lamp
+turns off **immediately** — it is not blended with the previous frame
+(temporal smoothing) and not lifted by the dark-tone floor.  The
+`dark_lift`, gamma and saturation steps already preserve pure black
+(`max > 0` / `val > 0` guards); the smoothing now does too:
+`AdaptiveSmoother::smooth` and `ring_average` short-circuit on
+`(0, 0, 0)` and emit `(0, 0, 0)` instead of the blended/mean colour.
+Near-black tones are still lifted (dimly lit); only exact black is off.
+
+### Close-to-tray (v0.2.4) + start hidden (v0.2.5)
+
+Since **v0.2.5 the app starts hidden in the tray**: on launch the window is
+*not* opened — the process goes straight to the hidden/tray state with the
+switch **Desligado (OFF)**. The capture only starts on the first Liga, so
+the lights stay off until you activate them. Pressing the window's **X**
+closes it for real, but the app keeps running in the background: the
+capture/sync pipeline stays alive (Liga keeps syncing) and a small
+**system-tray icon** appears in the taskbar's tray area (pure-Rust SNI/ksni
+over D-Bus — no GTK, no libappindicator, no XWayland):
 
 * **Right-click** the tray icon → context menu:
+  * **Ligar/Desligar** — toggles the switch (Liga/Desliga) **without opening
+    the window**: the capture starts on the first Liga, and Desliga powers
+    the lights down while the PipeWire session stays alive.
   * **Abrir a interface** — re-opens the GUI window (the pipeline and switch
     state are preserved).
   * **Fechar tudo** — turns the lights off, disconnects the devices and exits.
@@ -251,7 +269,7 @@ SNI/ksni over D-Bus — no GTK, no libappindicator, no XWayland):
 
 The tray icon requires a StatusNotifier host (KDE Plasma, GNOME with the
 AppIndicator extension, etc.). Without one, the app falls back to the old
-behaviour: closing the window exits the app.
+behaviour: the window opens immediately and closing it exits the app.
 
 > Wayland note: the xdg-shell protocol has no "un-minimize" operation, so the
 > X button genuinely closes the surface and reopening re-runs the window

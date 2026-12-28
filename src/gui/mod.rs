@@ -42,17 +42,24 @@
 //! * Enter/Space also toggle the switch (keyboard accessibility + testable
 //!   with the uinput `synkey` helper).
 //!
-//! # Close-to-tray (mission: minimize-to-tray on X)
+//! # Tray start (mission: start minimized in the tray)
 //!
-//! Pressing the window's X closes it for real (eframe's `run()` returns);
-//! the process stays alive and keeps the capture/sync pipeline running.  A
-//! system-tray icon (pure-Rust SNI/ksni over D-Bus — no GTK, no XWayland)
-//! is created OUTSIDE eframe in `run_gui` and held there, so it survives the
-//! window close/recreation.  Right-clicking it shows a context menu with
-//! "Abrir a interface" (re-runs eframe; eframe reuses its thread-local event
-//! loop, so re-opening is supported) and "Fechar tudo" (shuts the whole app
-//! down).  A left-click also re-opens the window.  While the window is
-//! visible, [`poll_tray_action`] is drained from [`GuiApp::ui`] instead.
+//! On launch the process goes straight to the hidden/tray state: the
+//! window is NOT opened (the switch starts Desligado / OFF and the capture
+//! does not start until the first Liga).  A system-tray icon (pure-Rust
+//! SNI/ksni over D-Bus — no GTK, no XWayland) is created OUTSIDE eframe
+//! in `run_gui` and held there, so it survives the window close/recreation.
+//! Right-clicking it shows a context menu with "Ligar/Desligar" (toggles
+//! the switch without opening the window), "Abrir a interface" (re-runs
+//! eframe; eframe reuses its thread-local event loop, so re-opening is
+//! supported) and "Fechar tudo" (shuts the whole app down).  A left-click
+//! also re-opens the window.  Pressing the window's X closes it for real
+//! (eframe's `run()` returns); the process stays alive and keeps the
+//! capture/sync pipeline running.  While the window is visible,
+//! [`poll_tray_action`] is drained from [`GuiApp::ui`] instead.
+//!
+//! Fallback: with no StatusNotifier host, the window opens immediately
+//! (the old behaviour: closing the window exits the app).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -154,6 +161,14 @@ impl GuiShared {
     pub fn send_set_on(&self, on: bool) {
         let _ = self.cmd_tx.send(GuiCmd::SetOn(on));
     }
+
+    /// Toggle the Liga/Desliga switch: flip `on` and send the command.
+    /// Used by the GUI button, the Enter/Space key and the tray menu
+    /// ("Ligar/Desligar") — all three drive the same switch.
+    pub fn toggle(&self) {
+        let next = !self.on.load(Ordering::Relaxed);
+        self.send_set_on(next);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -161,6 +176,7 @@ impl GuiShared {
 // ---------------------------------------------------------------------------
 
 /// Stable ids of the tray context-menu items (compared in [`poll_tray_action`]).
+const MENU_ID_TOGGLE: &str = "ligar_desliga";
 const MENU_ID_OPEN: &str = "abrir";
 const MENU_ID_QUIT: &str = "fechar_tudo";
 
@@ -173,6 +189,8 @@ pub enum TrayAction {
     /// No tray event pending.
     #[default]
     None,
+    /// Toggle the Liga/Desliga switch (flip `on`, send `SetOn`).
+    Toggle,
     /// Open (or re-open) the GUI window.
     Open,
     /// Quit the whole application (lights off + disconnect + exit).
@@ -198,6 +216,9 @@ pub fn poll_tray_action() -> TrayAction {
         }
         if ev.id == MENU_ID_OPEN {
             action = TrayAction::Open;
+        }
+        if ev.id == MENU_ID_TOGGLE {
+            action = TrayAction::Toggle;
         }
     }
 
@@ -231,6 +252,7 @@ pub fn create_tray() -> Option<tray_icon::TrayIcon> {
 
     let menu = Menu::new();
     for (id, label) in [
+        (MENU_ID_TOGGLE, "Ligar/Desligar"),
         (MENU_ID_OPEN, "Abrir a interface"),
         (MENU_ID_QUIT, "Fechar tudo"),
     ] {
@@ -346,8 +368,7 @@ struct GuiApp {
 
 impl GuiApp {
     fn toggle(&self) {
-        let next = !self.shared.on.load(Ordering::Relaxed);
-        self.shared.send_set_on(next);
+        self.shared.toggle();
     }
 }
 
@@ -363,11 +384,14 @@ impl eframe::App for GuiApp {
         }
 
         // Tray events while the window is visible: "Fechar tudo" quits the
-        // whole app (the next repaint sends Close).  "Abrir"/clicks are
-        // no-ops while visible — Wayland cannot re-focus an existing
-        // surface, and the window is already on screen.
-        if let TrayAction::QuitAll = poll_tray_action() {
-            self.shared.quit.store(true, Ordering::Relaxed);
+        // whole app (the next repaint sends Close).  "Ligar/Desligar" toggles
+        // the switch.  "Abrir"/clicks are no-ops while visible — Wayland
+        // cannot re-focus an existing surface, and the window is already on
+        // screen.
+        match poll_tray_action() {
+            TrayAction::QuitAll => self.shared.quit.store(true, Ordering::Relaxed),
+            TrayAction::Toggle => self.shared.toggle(),
+            _ => {}
         }
 
         // Test hook: simulated X-close (close-to-tray, no `quit`) after the
