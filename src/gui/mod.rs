@@ -51,10 +51,13 @@
 //! does not start until the first Liga).  A system-tray icon (pure-Rust
 //! SNI/ksni over D-Bus — no GTK, no XWayland) is created OUTSIDE eframe
 //! in `run_gui` and held there, so it survives the window close/recreation.
-//! Right-clicking it shows a context menu with "Ligar/Desligar" (toggles
+//! Right-clicking it shows a context menu with "Versão X" (informational,
+//! disabled — v0.2.12 version system), "Ligar/Desligar" (toggles
 //! the switch without opening the window), "Abrir a interface" (re-runs
 //! eframe; eframe reuses its thread-local event loop, so re-opening is
-//! supported) and "Fechar tudo" (shuts the whole app down).  A left-click
+//! supported), "Verificar atualização" (runs the GitHub update check and
+//! opens the window to show the result — v0.2.12) and "Fechar tudo"
+//! (shuts the whole app down).  A left-click
 //! also re-opens the window.  Pressing the window's X closes it for real
 //! (eframe's `run()` returns); the process stays alive and keeps the
 //! capture/sync pipeline running.  While the window is visible,
@@ -128,6 +131,11 @@ pub struct GuiStatus {
     pub monitors: Vec<MonitorInfo>,
     pub devices: Vec<DeviceInfo>,
     pub last_error: String,
+    /// Latest update-check result (v0.2.12: version system).  `None` until
+    /// the first check completes — automatically at startup (+3 s, in the
+    /// supervisor) or manually via the GUI button / tray menu.  The GUI
+    /// renders it verbatim (see [`crate::version::UpdateCheck`]).
+    pub update: Option<crate::version::UpdateCheck>,
 }
 
 /// Everything shared between the GUI thread and the runtime task.
@@ -141,6 +149,13 @@ pub struct GuiShared {
     /// NEW (mission priority 6): set by the SIGTERM/Ctrl+C handler to close
     /// the window gracefully (the GUI checks it on every repaint).
     pub quit: Arc<AtomicBool>,
+    /// Update-check request (v0.2.12): set by the GUI button or the tray
+    /// menu ("Verificar atualização"); the GUI consumes it on its next
+    /// repaint and runs the check on a worker thread.
+    pub check_update: Arc<AtomicBool>,
+    /// True while an update check is running — the GUI button is disabled
+    /// and the request flag is not consumed again until the check lands.
+    pub checking: Arc<AtomicBool>,
     /// Command channel to the runtime task.
     pub cmd_tx: mpsc::UnboundedSender<GuiCmd>,
 }
@@ -155,6 +170,8 @@ impl GuiShared {
             frames: Arc::new(AtomicU64::new(0)),
             status: Arc::new(Mutex::new(GuiStatus::default())),
             quit: Arc::new(AtomicBool::new(false)),
+            check_update: Arc::new(AtomicBool::new(false)),
+            checking: Arc::new(AtomicBool::new(false)),
             cmd_tx,
         });
         (shared, cmd_rx)
@@ -182,6 +199,11 @@ impl GuiShared {
 const MENU_ID_TOGGLE: &str = "ligar_desliga";
 const MENU_ID_OPEN: &str = "abrir";
 const MENU_ID_QUIT: &str = "fechar_tudo";
+/// Informational version line (v0.2.12: "see the version" system) —
+/// DISABLED (gray), clicking it does nothing.
+const MENU_ID_VERSION: &str = "versao";
+/// Runs an update check and opens the window to show the result (v0.2.12).
+const MENU_ID_CHECK_UPDATE: &str = "verificar_atualizacao";
 
 /// Side length of the procedurally generated tray icon (RGBA).
 const TRAY_ICON_SIZE: u32 = 64;
@@ -198,6 +220,9 @@ pub enum TrayAction {
     Open,
     /// Quit the whole application (lights off + disconnect + exit).
     QuitAll,
+    /// Run an update check (v0.2.12) — the consumer opens the window so
+    /// the result is visible.
+    CheckUpdate,
 }
 
 /// Drain the process-global tray channels and report the requested action.
@@ -223,6 +248,10 @@ pub fn poll_tray_action() -> TrayAction {
         if ev.id == MENU_ID_TOGGLE {
             action = TrayAction::Toggle;
         }
+        if ev.id == MENU_ID_CHECK_UPDATE {
+            action = TrayAction::CheckUpdate;
+        }
+        // MENU_ID_VERSION is disabled (no events expected); ignore if any.
     }
 
     // Tray-icon clicks.  The ksni backend maps left-click -> Activate and
@@ -240,6 +269,31 @@ pub fn poll_tray_action() -> TrayAction {
     action
 }
 
+/// Tray context-menu entries: `(id, label, enabled)`.
+///
+/// The FIRST entry is the informational version line (v0.2.12: "see the
+/// version" system) — disabled (gray) so clicking it does nothing; the
+/// version is still readable at a glance from the tray.  The rest are the
+/// interactive items.  Kept as a pure function so the menu contents are
+/// unit-testable without a D-Bus session.
+fn tray_menu_items() -> Vec<(&'static str, String, bool)> {
+    vec![
+        (
+            MENU_ID_VERSION,
+            format!("Versão {}", crate::version::current()),
+            false,
+        ),
+        (MENU_ID_TOGGLE, "Ligar/Desligar".to_string(), true),
+        (MENU_ID_OPEN, "Abrir a interface".to_string(), true),
+        (
+            MENU_ID_CHECK_UPDATE,
+            "Verificar atualização".to_string(),
+            true,
+        ),
+        (MENU_ID_QUIT, "Fechar tudo".to_string(), true),
+    ]
+}
+
 /// Create the tray icon with its context menu.  Returns `None` when no
 /// StatusNotifier host is available (the caller then falls back to the old
 /// behaviour: closing the window exits the app).  The returned icon must be
@@ -254,12 +308,8 @@ pub fn create_tray() -> Option<tray_icon::TrayIcon> {
     };
 
     let menu = Menu::new();
-    for (id, label) in [
-        (MENU_ID_TOGGLE, "Ligar/Desligar"),
-        (MENU_ID_OPEN, "Abrir a interface"),
-        (MENU_ID_QUIT, "Fechar tudo"),
-    ] {
-        if let Err(e) = menu.append(&MenuItem::with_id(id, label, true, None)) {
+    for (id, label, enabled) in tray_menu_items() {
+        if let Err(e) = menu.append(&MenuItem::with_id(id, label, enabled, None)) {
             error!(error = %e, "tray: menu append failed");
         }
     }
@@ -424,7 +474,24 @@ impl eframe::App for GuiApp {
         match poll_tray_action() {
             TrayAction::QuitAll => self.shared.quit.store(true, Ordering::Relaxed),
             TrayAction::Toggle => self.shared.toggle(),
+            TrayAction::CheckUpdate => self.shared.check_update.store(true, Ordering::Relaxed),
             _ => {}
+        }
+
+        // Update-check request (v0.2.12): from the GUI button OR the tray
+        // menu.  Runs on a worker thread (curl waits up to 10 s — the UI
+        // must not block); the result lands in the shared status and is
+        // rendered below.  `checking` prevents overlapping requests.
+        if self.shared.check_update.swap(false, Ordering::Relaxed)
+            && !self.shared.checking.load(Ordering::Relaxed)
+        {
+            self.shared.checking.store(true, Ordering::Relaxed);
+            let status = self.shared.status.clone();
+            let checking = self.shared.checking.clone();
+            crate::version::spawn_check(move |res| {
+                status.lock().unwrap().update = Some(res);
+                checking.store(false, Ordering::Relaxed);
+            });
         }
 
         // Test hook: simulated X-close (close-to-tray, no `quit`) after the
@@ -455,6 +522,12 @@ impl eframe::App for GuiApp {
                 ui.colored_label(
                     egui::Color32::GRAY,
                     "Robobloq quiklight — port Rust nativo (Wayland)",
+                );
+                // Version line (v0.2.12: version system — also in the tray
+                // menu and the CLI `--version`).
+                ui.colored_label(
+                    egui::Color32::GRAY,
+                    format!("Versão {}", crate::version::current()),
                 );
                 ui.add_space(12.0);
 
@@ -556,13 +629,50 @@ impl eframe::App for GuiApp {
                                         );
                                         ui.colored_label(
                                             egui::Color32::from_rgb(220, 140, 80),
-                                            "  sudo usermod -aG input $USER (eça o login)",
+                                            "  sudo usermod -aG input $USER (depois refaça o login)",
                                         );
                                     }
                                 }
                             });
                     });
                 });
+
+                // ---- version / update check (v0.2.12) ----------------------
+                ui.add_space(6.0);
+                ui.separator();
+                let checking = self.shared.checking.load(Ordering::Relaxed);
+                let button_label = if checking { "Verificando…" } else { "Verificar atualizações" };
+                if ui
+                    .add_enabled(!checking, egui::Button::new(button_label))
+                    .clicked()
+                {
+                    self.shared.check_update.store(true, Ordering::Relaxed);
+                }
+                match status.update.as_ref() {
+                    Some(crate::version::UpdateCheck::UpToDate { current }) => {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(70, 190, 110),
+                            format!("✓ Versão mais recente ({current})"),
+                        );
+                    }
+                    Some(crate::version::UpdateCheck::Available { current, latest }) => {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(230, 170, 60),
+                            format!("⬆ Nova versão disponível: {latest} (instalada: {current})"),
+                        );
+                        ui.colored_label(
+                            egui::Color32::GRAY,
+                            format!("github.com/{}/releases", crate::version::REPO),
+                        );
+                    }
+                    Some(crate::version::UpdateCheck::Unavailable { reason }) => {
+                        ui.colored_label(
+                            egui::Color32::GRAY,
+                            format!("Verificação indisponível: {reason}"),
+                        );
+                    }
+                    None => {}
+                }
 
                 ui.add_space(6.0);
                 ui.separator();
@@ -643,6 +753,23 @@ pub async fn run(
     let mut capture_started = false;
     let mut on = false;
     let mut ticker = tokio::time::interval(Duration::from_millis(500));
+
+    // Version auto-check (v0.2.12, mission priority 7): once, 3 s after
+    // startup, on a blocking-pool thread (the check runs `curl`, up to
+    // 10 s).  The result lands in the shared status — the GUI renders it
+    // (a newer release shows "⬆ Nova versão disponível" without the user
+    // having to click anything).  Never blocks the supervisor loop; on
+    // shutdown the task is dropped with the runtime.
+    {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let status = shared.status.clone();
+            if let Ok(res) = tokio::task::spawn_blocking(crate::version::check_now).await {
+                status.lock().unwrap().update = Some(res);
+            }
+        });
+    }
 
     loop {
         tokio::select! {
@@ -820,6 +947,48 @@ mod tests {
         match rx.try_recv() {
             Ok(GuiCmd::SetOn(false)) => {}
             other => panic!("expected SetOn(false), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gui_shared_update_check_defaults() {
+        // v0.2.12: the update-check state starts idle/empty.
+        let (shared, _rx) = GuiShared::new();
+        assert!(!shared.check_update.load(Ordering::Relaxed));
+        assert!(!shared.checking.load(Ordering::Relaxed));
+        assert!(shared.status.lock().unwrap().update.is_none());
+    }
+
+    #[test]
+    fn tray_menu_has_disabled_version_and_check_update() {
+        // v0.2.12 version system: the tray menu carries an informational
+        // version line (disabled — clicking does nothing) plus an active
+        // "Verificar atualização" item, and keeps the original items.
+        let items = tray_menu_items();
+        let version = items
+            .iter()
+            .find(|(id, _, _)| *id == MENU_ID_VERSION)
+            .expect("menu must have a version item");
+        assert!(
+            !version.2,
+            "the version item must be informational (disabled)"
+        );
+        assert!(
+            version.1.contains(crate::version::current()),
+            "version label must contain the current version: {}",
+            version.1
+        );
+        assert!(
+            items
+                .iter()
+                .any(|(id, _, enabled)| *id == MENU_ID_CHECK_UPDATE && *enabled),
+            "menu must have an enabled check-update item"
+        );
+        for id in [MENU_ID_TOGGLE, MENU_ID_OPEN, MENU_ID_QUIT] {
+            assert!(
+                items.iter().any(|(i, _, _)| *i == id),
+                "missing original item {id}"
+            );
         }
     }
 

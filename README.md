@@ -276,11 +276,15 @@ capture/sync pipeline stays alive (Liga keeps syncing) and a small
 over D-Bus — no GTK, no libappindicator, no XWayland):
 
 * **Right-click** the tray icon → context menu:
+  * **Versão X** (v0.2.12) — informational line showing the installed
+    version (disabled/gray; clicking it does nothing).
   * **Ligar/Desligar** — toggles the switch (Liga/Desliga) **without opening
     the window**: the capture starts on the first Liga, and Desliga powers
     the lights down while the PipeWire session stays alive.
   * **Abrir a interface** — re-opens the GUI window (the pipeline and switch
     state are preserved).
+  * **Verificar atualização** (v0.2.12) — runs the GitHub update check and
+    opens the window to show the result (see *Version system* below).
   * **Fechar tudo** — turns the lights off, disconnects the devices and exits.
 * **Left-click** (or middle-click) the tray icon — also re-opens the GUI.
 * **Ctrl+C / SIGTERM** (e.g. `systemctl --user stop ambilight-rs`) works
@@ -294,6 +298,34 @@ behaviour: the window opens immediately and closing it exits the app.
 > X button genuinely closes the surface and reopening re-runs the window
 > (eframe reuses its event loop). This is the standard tray pattern on
 > Wayland — there is no true "minimize to tray" like on X11.
+
+### Version system (v0.2.12)
+
+The installed version is visible in three places and checked against the
+GitHub releases:
+
+* **CLI**: `ambilight-rs --version` (also `--help`).
+* **GUI window**: a "Versão X" line under the title plus a
+  **Verificar atualizações** button. The result is shown inline:
+  green "✓ Versão mais recente (X)", orange "⬆ Nova versão disponível: Y
+  (instalada: X)" with the repository link, or gray "Verificação
+  indisponível: <reason>" (offline, API error, …). The check runs on its
+  own thread (`curl`, up to 10 s) so the UI never blocks.
+* **Tray menu**: an informational "Versão X" line (disabled) and a
+  "Verificar atualização" item that opens the window and runs the check.
+* **Automatic check**: 3 s after every start the app queries
+  `api.github.com/repos/Gemni715/ambilight-rs/releases/latest` once (off
+  the async runtime); if a newer release exists, the window shows
+  "⬆ Nova versão disponível" without any click.
+
+Implementation notes: the check uses `curl` as a subprocess (no new HTTP
+dependency; `curl` is in the Arch base and declared in the PKGBUILD
+`depends`), parses `tag_name` with `serde_json` and compares versions with
+the faithful semver port (`src/semver.rs`). An optional `GITHUB_TOKEN`
+environment variable raises the API rate limit (only required if the
+repository is ever made private again — it is **public** since v0.2.12).
+Update releases are published automatically by the GitHub Actions release
+workflow on every `v*` tag.
 
 ### Headless
 

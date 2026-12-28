@@ -51,6 +51,7 @@ mod semver;
 mod sync;
 mod transport;
 mod verify;
+mod version;
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -664,6 +665,13 @@ async fn run_gui(config_arg: &Option<PathBuf>, auto_on: bool) -> Result<()> {
             }
             match gui::poll_tray_action() {
                 gui::TrayAction::Open => break, // re-open the window
+                gui::TrayAction::CheckUpdate => {
+                    // Request the update check and open the window so the
+                    // result is visible (the GUI consumes the flag on its
+                    // first repaint and runs the check off-thread).
+                    shared.check_update.store(true, Ordering::Relaxed);
+                    break;
+                }
                 gui::TrayAction::QuitAll => {
                     shared.quit.store(true, Ordering::Relaxed);
                     break;

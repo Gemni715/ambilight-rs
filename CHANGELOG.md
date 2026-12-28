@@ -4,6 +4,43 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.12] — 2026-12-28
+
+*Sistema de versão: a versão instalada fica visível e há verificação de
+atualizações contra o GitHub. 151 testes (antes 143), clippy 0 avisos.*
+
+### Added
+
+- **Módulo `version.rs`**: versão compilada (`CARGO_PKG_VERSION`),
+  consulta da API do GitHub (`releases/latest` via `curl` — sem nova
+  dependência HTTP; `curl` declarado no PKGBUILD) e classificação com o
+  semver fiel do app (`semver::compare`). Token opcional `GITHUB_TOKEN`
+  (aumenta o rate-limit do API; só é obrigatório se o repo voltar a ser
+  privado). Falhas viram `Unavailable` com o motivo — nunca panic.
+- **GUI**: linha "Versão X" sob o título + botão **"Verificar
+  atualizações"** com resultado inline:
+  - `✓ Versão mais recente (X)` (verde)
+  - `⬆ Nova versão disponível: Y (instalada: X)` + link do repo (laranja)
+  - `Verificação indisponível: <motivo>` (cinza)
+  O check roda em thread própria (curl espera até 10 s sem travar a UI);
+  `checking` evita requests sobrepostos.
+- **Tray**: item informativo **"Versão X"** (desabilitado/cinza — clicar
+  não faz nada) + item **"Verificar atualização"** (abre a janela e roda
+  o check; resultado visível na janela).
+- **Auto-check no start** (prioridade 7 da missão): 3 s após o arranque,
+  o supervisor roda o check uma vez (fora do runtime, via
+  `spawn_blocking`) e grava o resultado no status compartilhado — se
+  houver versão nova, a janela mostra "⬆ Nova versão disponível" sem o
+  usuário clicar em nada.
+
+### Changed
+
+- **Repositório tornado PÚBLICO** (antes privado): a API do GitHub sem
+  autenticação passa a responder, permitindo o check de versão sem token.
+- PKGBUILD: `curl` adicionado aos `depends`; versão 0.2.12.
+- Correção de texto no aviso 040404 da GUI ("(eça o login)" →
+  "(depois refaça o login)").
+
 ## [0.2.11] — 2026-12-28
 
 *Auditoria completa do código-fonte: correções de bugs e melhorias de

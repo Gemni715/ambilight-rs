@@ -15,7 +15,7 @@
 # package provides cargo/rustc in /usr/bin; on stock Arch install `cargo`.
 
 pkgname=ambilight-rs
-pkgver=0.2.11
+pkgver=0.2.12
 pkgrel=1
 pkgdesc="Native Rust port of the DX Light (Robobloq quiklight) Ambilight/Sync feature for Arch Linux / CachyOS (Wayland)"
 arch=('x86_64')
@@ -24,7 +24,7 @@ license=('MIT')
 # Runtime: pipewire (screen capture stream), wayland (winit native backend,
 # dlopen'd), vulkan-icd-loader (wgpu renderer, dlopen'd), and the XDG portal
 # (screen-capture selection dialog).  glibc/libgcc_s/libm are base packages.
-depends=('pipewire' 'wayland' 'vulkan-icd-loader' 'xdg-desktop-portal')
+depends=('pipewire' 'wayland' 'vulkan-icd-loader' 'xdg-desktop-portal' 'curl')
 
 # The portal frontend is desktop-specific; the Vulkan ICD driver is
 # hardware-specific — list the common ones as optional.
