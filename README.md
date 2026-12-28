@@ -551,7 +551,14 @@ PipeWire 1.6, `xdg-desktop-portal-kde`) with a **ROBOBLOQ USB HID light**
 ### Protocol verification (REA study cycle)
 
 All 25 original JS modules were extracted from `app.asar` and analyzed with
-REA (complete 25/25 coverage), then cross-checked against the physical device:
+REA (complete 25/25 coverage), then cross-checked against the physical device.
+A full re-audit on 2026-12-28 (v0.2.8) — REA over the whole `app.asar`
+(4714 files), byte-level module comparison, direct hidraw protocol probe of
+the physical device and live service verification — is recorded in
+[`docs/audit-2026-12-28.md`](docs/audit-2026-12-28.md); it found and fixed
+the BLE/DONGLE udev VID:PID (`ffaa:5555` / `ffaa:5656`).
+
+Per-module findings of the original study cycle (re-verified in the audit):
 
 * `5786` transport: `node-hid` (`HIDAsync.open`), writes prefixed with `0x00`
   (report ID), chunked to 64 bytes, `sleep(200)`, response matched on byte 3,
