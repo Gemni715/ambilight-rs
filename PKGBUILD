@@ -97,9 +97,9 @@ package() {
 
     # systemd --user unit (mission priority 6: permanent background operation
     # with autostart + crash recovery).  Enable with:
-    #   systemctl --user enable --now ambilight-rs.service
-    install -Dm644 packaging/ambilight-rs.service \
-        "$pkgdir/usr/lib/systemd/user/ambilight-rs.service"
+    #   systemctl --user enable --now app-ambilight-rs.service
+    install -Dm644 packaging/app-ambilight-rs.service \
+        "$pkgdir/usr/lib/systemd/user/app-ambilight-rs.service"
 
     # Documentation, example config and license.
     install -Dm644 README.md \

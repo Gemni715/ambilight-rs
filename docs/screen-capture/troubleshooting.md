@@ -111,7 +111,7 @@ busctl --user introspect org.freedesktop.impl.portal.PermissionStore \
 # Portal central + backends + app
 journalctl --user -u xdg-desktop-portal.service -n 100
 journalctl --user -u plasma-xdg-desktop-portal-kde.service -n 100   # backend KDE
-journalctl --user -u ambilight-rs.service -n 100                    # app (exemplo)
+journalctl --user -u app-ambilight-rs.service -n 100                    # app (exemplo)
 
 # Logs do portal via D-Bus (categoria Qt do backend KDE)
 #   XdgDesktopPortalKdeScreenCast — mostra app_id, options, estados

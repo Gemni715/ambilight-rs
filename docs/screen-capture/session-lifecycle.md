@@ -161,7 +161,7 @@ close. **[SOURCE]**
   (pois o app descarta o `restore_token`) → usuário confirma → streams →
   captura ~25 fps.
 - O diálogo mostra "aplicativo não identificado" (`app_id=""` por causa da
-  unidade `ambilight-rs.service` sem prefixo `app-`).
+  unidade `app-ambilight-rs.service` sem prefixo `app-`).
 
 ## Referências
 

@@ -32,9 +32,9 @@ _reload_user_services() {
         runuser -u "$uname" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
             systemctl --user daemon-reload >/dev/null 2>&1 || true
         if runuser -u "$uname" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
-            systemctl --user is-enabled ambilight-rs.service >/dev/null 2>&1; then
+            systemctl --user is-enabled app-ambilight-rs.service >/dev/null 2>&1; then
             runuser -u "$uname" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
-                systemctl --user restart ambilight-rs.service >/dev/null 2>&1 || true
+                systemctl --user restart app-ambilight-rs.service >/dev/null 2>&1 || true
         fi
     done
 }
@@ -53,7 +53,7 @@ post_install() {
 ::       ambilight-rs          # GUI (Liga/Desliga)
 ::       ambilight-rs run      # headless (sem janela)
 ::   * Execução permanente em segundo plano (recomendado):
-::       systemctl --user enable --now ambilight-rs.service
+::       systemctl --user enable --now app-ambilight-rs.service
 ::     Logs:  journalctl --user -u ambilight-rs -f
 ::     (no primeiro início o portal pode pedir confirmação de captura)
 EOF

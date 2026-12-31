@@ -192,7 +192,7 @@ org.freedesktop.impl.portal.ScreenCast=gnome
 
 - Ambiente: KDE Plasma 6.8.4 (KWin), backend `xdg-desktop-portal-kde` ativo;
   `xdg-desktop-portal-gtk` também presente (inativo neste desktop).
-- App nativo em Rust (`ashpd`) rodando como `ambilight-rs.service` (sem
+- App nativo em Rust (`ashpd`) rodando como `app-ambilight-rs.service` (sem
   prefixo `app-`) → `app_id = ""`.
 - Usa `PersistMode::ExplicitlyRevoked` (mode 2) mas **descarta o
   `restore_token`** → diálogo a cada start (ver `permissions.md` e

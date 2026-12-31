@@ -832,6 +832,7 @@ mod tests {
                 aspect_height: 90.0,
             },
             node_id: 0,
+            pipewire_serial: None,
         };
         let mut z: Vec<u8> = Vec::with_capacity(432);
         for i in 0..144usize {
@@ -910,6 +911,7 @@ mod tests {
                 aspect_height: 90.0,
             },
             node_id: 0,
+            pipewire_serial: None,
         };
         let monitors = vec![mk("DP-1", true), mk("DP-2", false)];
 

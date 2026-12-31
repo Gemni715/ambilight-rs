@@ -133,9 +133,9 @@ Problemas:
    `SelectSources` seguinte. Sem token reutilizado, o portal não faz lookup →
    **diálogo a cada start**, mesmo que o usuário marque a caixa. **[SOURCE:
    ashpd `Streams::restore_token()`; `src/capture/mod.rs:641-666`]**
-2. **`app_id` vazio.** Serviço `ambilight-rs.service` (sem `app-`) → `app_id=""`
+2. **`app_id` vazio.** Serviço `app-ambilight-rs.service` (sem `app-`) → `app_id=""`
    → "aplicativo não identificado" e persistência keyed-by-app_id frágil.
-   **[SOURCE: xdp-app-info-host.c; packaging/ambilight-rs.service]**
+   **[SOURCE: xdp-app-info-host.c; packaging/app-ambilight-rs.service]**
 3. **Sem `app_id` no `CreateSession`.** `create_session(Default::default())` não
    envia identidade (a spec v6 nem prevê `app_id` em CreateSession). **[SPEC]**
 

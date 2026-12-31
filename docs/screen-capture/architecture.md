@@ -195,9 +195,9 @@ Ponto crítico para o diálogo mostrar "aplicativo não identificado":
 - Captura via Portal ScreenCast (`CreateSession` + `SelectSources` com
   `CursorMode::HIDDEN`, `SourceType::MONITOR`, `multiple=true`,
   `PersistMode::ExplicitlyRevoked`) + `OpenPipeWireRemote`. **[SOURCE]**
-- Roda como serviço systemd `--user` nomeado **`ambilight-rs.service`** →
+- Roda como serviço systemd `--user` nomeado **`app-ambilight-rs.service`** →
   **sem prefixo `app-`** → `app_id` vazio → diálogo "aplicativo não
-  identificado". **[EMPIRICO][SOURCE: `packaging/ambilight-rs.service`]**
+  identificado". **[EMPIRICO][SOURCE: `packaging/app-ambilight-rs.service`]**
 - **Descarta o `restore_token`** devolvido pelo `Start` → sem restauração →
   diálogo a cada start (ver `permissions.md` e `restore-token.md`). **[SOURCE]**
 

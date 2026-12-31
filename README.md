@@ -368,7 +368,7 @@ panel and screen sharing starting automatically** — enable the packaged user
 service:
 
 ```bash
-systemctl --user enable --now ambilight-rs.service
+systemctl --user enable --now app-ambilight-rs.service
 ```
 
 The service runs `ambilight-rs gui --auto-on` (v0.2.10): the GUI starts

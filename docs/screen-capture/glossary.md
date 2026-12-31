@@ -198,5 +198,5 @@ do frame para o protocolo DX Light.
 mas o app **descarta o `restore_token`** → sem restauração (ver
 `restore-token.md`).
 
-**unidade do app** — `ambilight-rs.service` (systemd `--user`), sem prefixo
+**unidade do app** — `app-ambilight-rs.service` (systemd `--user`), sem prefixo
 `app-` → `app_id = ""` → "aplicativo não identificado" no diálogo.

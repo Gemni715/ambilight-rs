@@ -108,8 +108,12 @@ pub struct Monitor {
     pub height_mm: i32,
     /// Aspect source dimensions (`monitor.aspectRatio.aspectWidth/Height`).
     pub aspect: MonitorAspect,
-    /// PipeWire node id of the screencast stream (for `connect`).
+    /// PipeWire node id of the screencast stream (legacy targeting).
     pub node_id: u32,
+    /// PipeWire serial of the screencast stream (spec v6+ targeting:
+    /// `PW_KEY_TARGET_OBJECT`; stable across node-id reuse).  Preferred
+    /// over `node_id` when present.
+    pub pipewire_serial: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -166,8 +170,9 @@ fn physical_mm_for_output(name: &str, connectors: &[(String, Vec<u8>, bool)]) ->
         if !enabled {
             continue;
         }
-        // `card1-DP-1` -> suffix after the last `-` is `DP-1`.
-        let suffix = cname.rsplit('-').next().unwrap_or(cname);
+        // `card1-DP-1` -> output name after the first `-` is `DP-1`
+        // (the last `-` would give only `1`, never matching the output).
+        let suffix = cname.split_once('-').map(|(_, rest)| rest).unwrap_or(cname);
         if suffix == name || cname == name {
             if let Some((w, h)) = edid_physical_mm(edid) {
                 return (w, h);
@@ -234,6 +239,7 @@ fn synthesize_monitors(streams: &[ashpd::desktop::screencast::Stream]) -> Vec<Mo
         positions.push(s.position());
         monitors.push(Monitor {
             display_id,
+            pipewire_serial: s.pipewire_serial(),
             is_primary: false,
             width,
             height,
@@ -849,11 +855,18 @@ pub async fn start(final_sync_speed_ms: i64, on: Arc<AtomicBool>) -> Result<Capt
         }
     }
 
+    // Spec v6+: prefer the pipewire-serial (`PW_KEY_TARGET_OBJECT`) over
+    // the legacy node id, which is reused after node destruction.
     let stream_specs: Vec<(u32, String)> = monitors
         .lock()
         .unwrap()
         .iter()
-        .map(|m| (m.node_id, m.display_id.clone()))
+        .map(|m| {
+            (
+                m.pipewire_serial.map(|s| s as u32).unwrap_or(m.node_id),
+                m.display_id.clone(),
+            )
+        })
         .collect();
 
     let fd: OwnedFd = proxy
@@ -964,6 +977,17 @@ mod tests {
         write_restore_token(&p, "tok-2").expect("write");
         assert_eq!(read_restore_token(&p).as_deref(), Some("tok-2"));
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn physical_mm_matches_full_output_name() {
+        // Regression: `card1-DP-1` must yield `DP-1`, not `1`.
+        let mut edid = vec![0u8; 128];
+        edid[0x15] = 54;
+        edid[0x16] = 31;
+        let connectors = vec![("card1-DP-1".to_string(), edid, true)];
+        assert_eq!(physical_mm_for_output("DP-1", &connectors), (540, 310));
+        assert_eq!(physical_mm_for_output("DP-2", &connectors), (0, 0));
     }
 
     #[test]
