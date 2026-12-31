@@ -855,18 +855,13 @@ pub async fn start(final_sync_speed_ms: i64, on: Arc<AtomicBool>) -> Result<Capt
         }
     }
 
-    // Spec v6+: prefer the pipewire-serial (`PW_KEY_TARGET_OBJECT`) over
-    // the legacy node id, which is reused after node destruction.
+    // `stream.connect` target is the node id (serial is only a
+    // `PW_KEY_TARGET_OBJECT` property, not a connect target).
     let stream_specs: Vec<(u32, String)> = monitors
         .lock()
         .unwrap()
         .iter()
-        .map(|m| {
-            (
-                m.pipewire_serial.map(|s| s as u32).unwrap_or(m.node_id),
-                m.display_id.clone(),
-            )
-        })
+        .map(|m| (m.node_id, m.display_id.clone()))
         .collect();
 
     let fd: OwnedFd = proxy
