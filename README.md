@@ -98,8 +98,8 @@ A `PKGBUILD` is included that builds everything into a native Arch package
 
 ```bash
 cd ambilight-rs
-makepkg -sf          # produces ambilight-rs-0.2.11-1-x86_64.pkg.tar.zst
-sudo pacman -U ambilight-rs-0.2.11-1-x86_64.pkg.tar.zst
+makepkg -sf          # produces ambilight-rs-0.3.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ambilight-rs-0.3.0-1-x86_64.pkg.tar.zst
 ```
 
 `makepkg` reuses an up-to-date `./target`, so rebuilds after a source change
@@ -276,14 +276,14 @@ capture/sync pipeline stays alive (Liga keeps syncing) and a small
 over D-Bus — no GTK, no libappindicator, no XWayland):
 
 * **Right-click** the tray icon → context menu:
-  * **Versão X** (v0.2.12) — informational line showing the installed
+  * **Versão X** (v0.3.0) — informational line showing the installed
     version (disabled/gray; clicking it does nothing).
   * **Ligar/Desligar** — toggles the switch (Liga/Desliga) **without opening
     the window**: the capture starts on the first Liga, and Desliga powers
     the lights down while the PipeWire session stays alive.
   * **Abrir a interface** — re-opens the GUI window (the pipeline and switch
     state are preserved).
-  * **Verificar atualização** (v0.2.12) — runs the GitHub update check and
+  * **Verificar atualização** (v0.3.0) — runs the GitHub update check and
     opens the window to show the result (see *Version system* below).
   * **Fechar tudo** — turns the lights off, disconnects the devices and exits.
 * **Left-click** (or middle-click) the tray icon — also re-opens the GUI.
@@ -299,7 +299,7 @@ behaviour: the window opens immediately and closing it exits the app.
 > (eframe reuses its event loop). This is the standard tray pattern on
 > Wayland — there is no true "minimize to tray" like on X11.
 
-### Version system (v0.2.12)
+### Version system (v0.3.0)
 
 The installed version is visible in three places and checked against the
 GitHub releases:
@@ -323,7 +323,7 @@ dependency; `curl` is in the Arch base and declared in the PKGBUILD
 `depends`), parses `tag_name` with `serde_json` and compares versions with
 the faithful semver port (`src/semver.rs`). An optional `GITHUB_TOKEN`
 environment variable raises the API rate limit (only required if the
-repository is ever made private again — it is **public** since v0.2.12).
+repository is ever made private again — it is **public** since v0.3.0).
 Update releases are published automatically by the GitHub Actions release
 workflow on every `v*` tag.
 

@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-12-31
+
+*Execução do Plano.md: auditoria + reengenharia do pipeline, config local
+persistente e serviço systemd habilitado. Dispositivo físico confirmado
+ao vivo (1a86:fe07, 54 lâmpadas, DP-1 1920×1080).*
+
+### Added
+
+- **Config local persistente** (`~/.config/ambilight-rs/config.toml`):
+  valores efetivos explícitos (enhance/temporal/sampling) — `print-config`
+  confirma o load; sem mudança de comportamento.
+- **Serviço systemd --user habilitado** (`systemctl --user enable --now`):
+  autostart no login, `Restart=on-failure` (recuperação de crash), token
+  de restore persistente (start silencioso).
+- **Perfil de release explícito** (`Cargo.toml`): `opt-level = 3`,
+  `debug = false`, `incremental = false` + LTO/strip — build determinístico.
+
+### Changed
+
+- Bump de versão 0.2.12 → **0.3.0** (Cargo.toml, PKGBUILD, tests).
+- `packaging/ambilight-rs.service`: `Documentation` corrigida para o repo
+  canônico `Gemni715/ambilight-rs` (antes fork `m1uryci0`).
+- `release.yml`: comentário "PRIVATE" → "PUBLIC" (repo público desde v0.2.12).
+
 ## [0.2.12] — 2026-12-28
 
 *Sistema de versão: a versão instalada fica visível e há verificação de

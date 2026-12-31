@@ -1,6 +1,6 @@
 [package]
 name = "ambilight-rs"
-version = "0.2.12"
+version = "0.3.0"
 edition = "2021"
 description = "Native Rust port of the DX Light (Robobloq quiklight) Ambilight/Sync feature for Arch Linux / CachyOS (Wayland)"
 license = "MIT"
@@ -32,5 +32,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.release]
+# Plano.md execução (v0.3.0): perfil explícito — opt-level 3, sem debug
+# incremental desligado (build determinístico, como o PKGBUILD !debug).
+opt-level = 3
+debug = false
+incremental = false
 lto = true
 strip = true

@@ -1,6 +1,6 @@
 [Unit]
 Description=DX Light Ambilight (Robobloq quiklight) screen-sync (tray + auto-start)
-Documentation=https://github.com/m1uryci0/ambilight-rs
+Documentation=https://github.com/Gemni715/ambilight-rs
 # Start once the desktop session is up — the XDG portal screen-capture
 # handshake needs a live session (KWin + xdg-desktop-portal).
 After=graphical-session.target

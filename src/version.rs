@@ -1,4 +1,4 @@
-//! Version system (v0.2.12, mission priority 7: automated updates).
+//! Version system (v0.3.0, mission priority 7: automated updates).
 //!
 //! * [`current`] — the compiled-in version (`CARGO_PKG_VERSION`); also
 //!   exposed by the CLI `--version` and displayed in the GUI window and
@@ -24,7 +24,7 @@ use tracing::{debug, info};
 /// Repository queried for the latest release.
 pub const REPO: &str = "Gemni715/ambilight-rs";
 
-/// The compiled-in version (semver, e.g. `0.2.12`).
+/// The compiled-in version (semver, e.g. `0.3.0`).
 pub fn current() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -41,7 +41,7 @@ pub enum UpdateCheck {
     Unavailable { reason: String },
 }
 
-/// Strip a leading `v`/`V` from a release tag: `"v0.2.12"` → `"0.2.12"`.
+/// Strip a leading `v`/`V` from a release tag: `"v0.3.0"` → `"0.3.0"`.
 /// Anything else is returned unchanged (tags without the prefix are
 /// accepted too).
 pub fn strip_tag(tag: &str) -> &str {
@@ -163,10 +163,10 @@ mod tests {
 
     #[test]
     fn strip_tag_handles_prefixes() {
-        assert_eq!(strip_tag("v0.2.12"), "0.2.12");
+        assert_eq!(strip_tag("v0.3.0"), "0.3.0");
         assert_eq!(strip_tag("V1.2.3"), "1.2.3");
         // No prefix -> unchanged.
-        assert_eq!(strip_tag("0.2.12"), "0.2.12");
+        assert_eq!(strip_tag("0.3.0"), "0.3.0");
         // Degenerate inputs do not panic.
         assert_eq!(strip_tag(""), "");
         assert_eq!(strip_tag("v"), "");
@@ -175,21 +175,21 @@ mod tests {
     #[test]
     fn classify_available_and_uptodate() {
         assert_eq!(
-            classify("0.2.11", "0.2.12"),
+            classify("0.2.11", "0.3.0"),
             UpdateCheck::Available {
                 current: "0.2.11".into(),
-                latest: "0.2.12".into(),
+                latest: "0.3.0".into(),
             }
         );
         assert_eq!(
-            classify("0.2.12", "0.2.12"),
+            classify("0.3.0", "0.3.0"),
             UpdateCheck::UpToDate {
-                current: "0.2.12".into()
+                current: "0.3.0".into()
             }
         );
         // Installed NEWER than latest (dev build) -> not "available".
         assert_eq!(
-            classify("0.3.0", "0.2.12"),
+            classify("0.3.0", "0.3.0"),
             UpdateCheck::UpToDate {
                 current: "0.3.0".into()
             }
@@ -211,8 +211,8 @@ mod tests {
 
     #[test]
     fn parse_latest_tag_extracts_tag_name() {
-        let json = r#"{"tag_name":"v0.2.12","name":"v0.2.12","draft":false}"#;
-        assert_eq!(parse_latest_tag(json).unwrap(), "v0.2.12");
+        let json = r#"{"tag_name":"v0.3.0","name":"v0.2.12","draft":false}"#;
+        assert_eq!(parse_latest_tag(json).unwrap(), "v0.3.0");
         // Missing tag_name -> error, not panic.
         assert!(parse_latest_tag(r#"{"name":"x"}"#).is_err());
         // Garbage -> error.

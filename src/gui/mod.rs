@@ -52,11 +52,11 @@
 //! SNI/ksni over D-Bus — no GTK, no XWayland) is created OUTSIDE eframe
 //! in `run_gui` and held there, so it survives the window close/recreation.
 //! Right-clicking it shows a context menu with "Versão X" (informational,
-//! disabled — v0.2.12 version system), "Ligar/Desligar" (toggles
+//! disabled — v0.3.0 version system), "Ligar/Desligar" (toggles
 //! the switch without opening the window), "Abrir a interface" (re-runs
 //! eframe; eframe reuses its thread-local event loop, so re-opening is
 //! supported), "Verificar atualização" (runs the GitHub update check and
-//! opens the window to show the result — v0.2.12) and "Fechar tudo"
+//! opens the window to show the result — v0.3.0) and "Fechar tudo"
 //! (shuts the whole app down).  A left-click
 //! also re-opens the window.  Pressing the window's X closes it for real
 //! (eframe's `run()` returns); the process stays alive and keeps the
@@ -131,7 +131,7 @@ pub struct GuiStatus {
     pub monitors: Vec<MonitorInfo>,
     pub devices: Vec<DeviceInfo>,
     pub last_error: String,
-    /// Latest update-check result (v0.2.12: version system).  `None` until
+    /// Latest update-check result (v0.3.0: version system).  `None` until
     /// the first check completes — automatically at startup (+3 s, in the
     /// supervisor) or manually via the GUI button / tray menu.  The GUI
     /// renders it verbatim (see [`crate::version::UpdateCheck`]).
@@ -149,7 +149,7 @@ pub struct GuiShared {
     /// NEW (mission priority 6): set by the SIGTERM/Ctrl+C handler to close
     /// the window gracefully (the GUI checks it on every repaint).
     pub quit: Arc<AtomicBool>,
-    /// Update-check request (v0.2.12): set by the GUI button or the tray
+    /// Update-check request (v0.3.0): set by the GUI button or the tray
     /// menu ("Verificar atualização"); the GUI consumes it on its next
     /// repaint and runs the check on a worker thread.
     pub check_update: Arc<AtomicBool>,
@@ -199,10 +199,10 @@ impl GuiShared {
 const MENU_ID_TOGGLE: &str = "ligar_desliga";
 const MENU_ID_OPEN: &str = "abrir";
 const MENU_ID_QUIT: &str = "fechar_tudo";
-/// Informational version line (v0.2.12: "see the version" system) —
+/// Informational version line (v0.3.0: "see the version" system) —
 /// DISABLED (gray), clicking it does nothing.
 const MENU_ID_VERSION: &str = "versao";
-/// Runs an update check and opens the window to show the result (v0.2.12).
+/// Runs an update check and opens the window to show the result (v0.3.0).
 const MENU_ID_CHECK_UPDATE: &str = "verificar_atualizacao";
 
 /// Side length of the procedurally generated tray icon (RGBA).
@@ -220,7 +220,7 @@ pub enum TrayAction {
     Open,
     /// Quit the whole application (lights off + disconnect + exit).
     QuitAll,
-    /// Run an update check (v0.2.12) — the consumer opens the window so
+    /// Run an update check (v0.3.0) — the consumer opens the window so
     /// the result is visible.
     CheckUpdate,
 }
@@ -271,7 +271,7 @@ pub fn poll_tray_action() -> TrayAction {
 
 /// Tray context-menu entries: `(id, label, enabled)`.
 ///
-/// The FIRST entry is the informational version line (v0.2.12: "see the
+/// The FIRST entry is the informational version line (v0.3.0: "see the
 /// version" system) — disabled (gray) so clicking it does nothing; the
 /// version is still readable at a glance from the tray.  The rest are the
 /// interactive items.  Kept as a pure function so the menu contents are
@@ -478,7 +478,7 @@ impl eframe::App for GuiApp {
             _ => {}
         }
 
-        // Update-check request (v0.2.12): from the GUI button OR the tray
+        // Update-check request (v0.3.0): from the GUI button OR the tray
         // menu.  Runs on a worker thread (curl waits up to 10 s — the UI
         // must not block); the result lands in the shared status and is
         // rendered below.  `checking` prevents overlapping requests.
@@ -523,7 +523,7 @@ impl eframe::App for GuiApp {
                     egui::Color32::GRAY,
                     "Robobloq quiklight — port Rust nativo (Wayland)",
                 );
-                // Version line (v0.2.12: version system — also in the tray
+                // Version line (v0.3.0: version system — also in the tray
                 // menu and the CLI `--version`).
                 ui.colored_label(
                     egui::Color32::GRAY,
@@ -637,7 +637,7 @@ impl eframe::App for GuiApp {
                     });
                 });
 
-                // ---- version / update check (v0.2.12) ----------------------
+                // ---- version / update check (v0.3.0) ----------------------
                 ui.add_space(6.0);
                 ui.separator();
                 let checking = self.shared.checking.load(Ordering::Relaxed);
@@ -754,7 +754,7 @@ pub async fn run(
     let mut on = false;
     let mut ticker = tokio::time::interval(Duration::from_millis(500));
 
-    // Version auto-check (v0.2.12, mission priority 7): once, 3 s after
+    // Version auto-check (v0.3.0, mission priority 7): once, 3 s after
     // startup, on a blocking-pool thread (the check runs `curl`, up to
     // 10 s).  The result lands in the shared status — the GUI renders it
     // (a newer release shows "⬆ Nova versão disponível" without the user
@@ -952,7 +952,7 @@ mod tests {
 
     #[test]
     fn gui_shared_update_check_defaults() {
-        // v0.2.12: the update-check state starts idle/empty.
+        // v0.3.0: the update-check state starts idle/empty.
         let (shared, _rx) = GuiShared::new();
         assert!(!shared.check_update.load(Ordering::Relaxed));
         assert!(!shared.checking.load(Ordering::Relaxed));
@@ -961,7 +961,7 @@ mod tests {
 
     #[test]
     fn tray_menu_has_disabled_version_and_check_update() {
-        // v0.2.12 version system: the tray menu carries an informational
+        // v0.3.0 version system: the tray menu carries an informational
         // version line (disabled — clicking does nothing) plus an active
         // "Verificar atualização" item, and keeps the original items.
         let items = tray_menu_items();
